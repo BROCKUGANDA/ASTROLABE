@@ -30,3 +30,21 @@ model Post {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+// Durable journal for the platform stores (flagship §9): audit rows,
+// admitted/dead-letter connector events, workflow versions and policy
+// registrations. One table, JSON payloads as String, so the same schema
+// applies unchanged to Postgres — switch `datasource.provider` to
+// "postgresql" and point DATABASE_URL at the server, then `prisma db push`.
+model DurableRecord {
+  id        String   @id @default(cuid())
+  // audit | event_admitted | event_deadletter | workflow | policy | meta
+  table     String
+  recordKey String
+  payload   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([table, recordKey])
+  @@index([table, createdAt])
+}

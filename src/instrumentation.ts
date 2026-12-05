@@ -20,4 +20,18 @@ export async function register(): Promise<void> {
   logger.info("ASTROLABE server starting", {
     phase: "instrumentation.register",
   });
+
+  // Durable rehydrate (§9): restore audit chain, connector log, workflow
+  // registry (re-applying the published map live) and policy registry from
+  // the configured backend. Fail-soft: a database outage at boot is logged
+  // at error level and the server still starts on in-memory state, because
+  // a demo that cannot boot helps nobody — but the failure is never silent.
+  try {
+    const { rehydrateDurable } = await import("./lib/persistence/durable");
+    await rehydrateDurable();
+  } catch (err) {
+    logger.error("durable rehydrate failed; starting on in-memory state", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 }

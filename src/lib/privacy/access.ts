@@ -159,6 +159,10 @@ export type Resource =
   | "insights.stalls"
   | "manager.cohort"
   | "service_owner.inbox"
+  | "ops.dashboard"
+  | "admin.workflows"
+  | "admin.policies"
+  | "admin.events"
   | "admin";
 
 /**
@@ -183,6 +187,14 @@ export const PERMISSIONS: Record<Resource, ActorRole[]> = {
   "insights.stalls": ["hrbp", "admin", "judge"],
   "manager.cohort": ["manager", "admin", "judge"],
   "service_owner.inbox": ["service_owner", "admin", "judge"],
+  // Enterprise Operations Centre (flagship directive §8): the dashboard is an
+  // operational surface for the people who work queues; workflow/policy/event
+  // administration stays admin+judge, and material changes additionally need a
+  // second human (four-eyes) inside the registries themselves.
+  "ops.dashboard": ["hrbp", "service_owner", "admin", "judge"],
+  "admin.workflows": ["admin", "judge"],
+  "admin.policies": ["admin", "judge"],
+  "admin.events": ["admin", "judge"],
   admin: ["admin", "judge"],
 };
 

@@ -666,6 +666,39 @@ export const steps: JourneyStep[] = [
   },
 ];
 
+/* ============================================================
+   LIVE MAP HOT-SWAP (flagship §8B)
+   `steps` is the single reference every consumer reads (packData(),
+   stalls, computeStepState defaults). Publishing a workflow version
+   swaps this array's CONTENTS in place, so the very next assess()
+   call — in this process — runs the published map. The pack-original
+   map is retained so rollback/test-reset can restore it exactly.
+   The swap is process-lifetime: the workflow registry is in-memory
+   for the competition build, and both revert together on restart
+   (durable persistence is the documented Postgres swap point).
+   ============================================================ */
+
+function cloneStep(s: JourneyStep): JourneyStep {
+  return { ...s, dependsOn: [...s.dependsOn], policyRefs: [...s.policyRefs] };
+}
+
+const PACK_STEPS_ORIGINAL: JourneyStep[] = steps.map(cloneStep);
+
+/** Replace the live map's contents in place, preserving array identity. */
+export function swapLiveSteps(next: JourneyStep[]): void {
+  steps.splice(0, steps.length, ...next.map(cloneStep));
+}
+
+/** Restore the pack-original map (test reset / safety revert). */
+export function restorePackSteps(): void {
+  steps.splice(0, steps.length, ...PACK_STEPS_ORIGINAL.map(cloneStep));
+}
+
+/** Deep copy of the pack-original map, for baselines and diffs. */
+export function packStepsOriginal(): JourneyStep[] {
+  return PACK_STEPS_ORIGINAL.map(cloneStep);
+}
+
 export const employees: Employee[] = [
   {
     id: "E-1042",

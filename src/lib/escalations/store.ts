@@ -27,6 +27,7 @@ import {
   type OwnerDirectory,
 } from "@/lib/requests/directory";
 import { pushNotification } from "@/lib/notifications/store";
+import { persistRecord } from "@/lib/persistence/durable";
 
 /** PRD §14 — a named human owes an acknowledgement within 4 working hours. */
 export const ACK_SLA_WORKING_HOURS = 4;
@@ -205,6 +206,7 @@ export function recordEscalation(input: RecordEscalationInput): StoredEscalation
   }
 
   escalations.set(stored.packet.id, stored);
+  persistRecord("escalation", stored.packet.id, stored);
   return stored;
 }
 
@@ -218,6 +220,7 @@ export function noteEscalationDuplicate(stored: StoredEscalation, at: string): S
     actor: "system",
     detail: `A second escalation for ${stored.packet.employeeId} with root cause ${stored.rootCause} was collapsed into ${stored.packet.id}.`,
   });
+  persistRecord("escalation", stored.packet.id, stored);
   return stored;
 }
 
@@ -239,6 +242,7 @@ export function acknowledgeEscalation(
     actor: actor?.name ?? actorId,
     detail: `${actor?.name ?? actorId} acknowledged the packet before the deadline.`,
   });
+  persistRecord("escalation", stored.packet.id, stored);
   return stored;
 }
 
@@ -289,6 +293,7 @@ export function rerouteExpiredAcknowledgements(
         actor: "system",
         detail: `Acknowledgement lapsed after 4 working hours and no backup owner is named for ${fromId}. The packet stays with ${stored.packet.namedOwner.name}.`,
       });
+      persistRecord("escalation", stored.packet.id, stored);
       continue;
     }
 
@@ -331,6 +336,7 @@ export function rerouteExpiredAcknowledgements(
       deadlineAt: lapsedDeadline,
       at,
     });
+    persistRecord("escalation", stored.packet.id, stored);
   }
 
   return result;
@@ -356,7 +362,24 @@ export function respondToEscalation(
         ? `Employee added one sentence.`
         : `Employee declined to add anything.`,
   });
+  persistRecord("escalation", stored.packet.id, stored);
   return { stored };
+}
+
+/**
+ * Boot restore: replace the in-memory store with the durable packets.
+ * The acknowledgement SLA clock keeps running from the persisted
+ * `ackDeadlineAt`, so a restart does not buy anyone extra time.
+ */
+export function restoreEscalations(restored: StoredEscalation[]): void {
+  escalations.clear();
+  for (const e of restored) {
+    escalations.set(e.packet.id, {
+      ...e,
+      packet: { ...e.packet },
+      audit: [...e.audit],
+    });
+  }
 }
 
 /** Reset for tests only. */

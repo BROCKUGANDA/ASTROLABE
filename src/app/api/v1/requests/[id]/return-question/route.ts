@@ -13,6 +13,7 @@
 import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { serviceRequests, type ReturnQuestion } from "@/lib/data/pack";
+import { persistRequest } from "@/lib/requests/ledger";
 
 export const dynamic = "force-dynamic";
 
@@ -75,10 +76,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     returnedBy,
     returnedAt: body.returnedAt ?? new Date().toISOString(),
   };
-  // In-memory mutation (prototype only). Status is updated by the caller via
-  // the transition route; this endpoint only owns the structured-question
-  // payload itself.
+  // Status is updated by the caller via the transition route; this endpoint
+  // owns the structured-question payload. Persisted so the question
+  // survives a restart.
   request.returnQuestion = rq;
+  persistRequest(request);
 
   return success(
     { ...request, returnQuestion: rq },

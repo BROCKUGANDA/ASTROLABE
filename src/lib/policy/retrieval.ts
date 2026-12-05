@@ -32,8 +32,9 @@
  *     prompt-injection payload inside a policy chunk cannot escalate.
  */
 
-import { policies, PolicyChunk, Locale, NOW } from "../data/pack";
+import { PolicyChunk, Locale, NOW } from "../data/pack";
 import { CORPUS_VERSION } from "../data/pack";
+import { retrievableChunks } from "../ops/policies";
 
 export interface RetrievedChunk {
   chunk: PolicyChunk;
@@ -205,8 +206,13 @@ export function tokenize(text: string): string[] {
    ============================================================ */
 export function retrieve(question: string, locale: Locale, topK = 8): RetrievedChunk[] {
   const qTokens = tokenize(question);
-  const matchingLocale = policies.filter((p) => p.lang === locale);
-  const pool = matchingLocale.length > 0 ? matchingLocale : policies;
+  // Only in-force, published chunks may be cited (§8C): a document before its
+  // effectiveDate or past its reviewDate is invisible here, so the answer
+  // layer abstains rather than quoting stale policy. All seeded pack chunks
+  // are in force at the frozen clock, so pack answers are unchanged.
+  const corpus = retrievableChunks(NOW);
+  const matchingLocale = corpus.filter((p) => p.lang === locale);
+  const pool = matchingLocale.length > 0 ? matchingLocale : corpus;
 
   const scored: RetrievedChunk[] = pool.map((chunk) => {
     const chunkTokens = tokenize(chunk.text + " " + chunk.title + " " + chunk.section);

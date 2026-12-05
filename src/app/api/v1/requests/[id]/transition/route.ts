@@ -25,6 +25,7 @@ import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { serviceRequests, type ServiceRequest, type ReturnQuestion } from "@/lib/data/pack";
 import { canTransition } from "@/lib/actions/actions";
+import { persistRequest } from "@/lib/requests/ledger";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -138,7 +139,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     request.returnQuestion = undefined;
   }
 
-  // Mutate in place (prototype only).
+  // Mutate in place. The in-place shape is the documented contract with the
+  // rest of the app; the ledger persists the snapshot for restarts.
   request.status = to as ServiceRequest["status"];
 
   // Server-side counters: the ping-pong evidence (RQ-02) is DERIVED from the
@@ -149,6 +151,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (to === "reassigned") request.reassignCount += 1;
     if (to === "returned") request.returnCount += 1;
   }
+  persistRequest(request);
 
   return success(
     {

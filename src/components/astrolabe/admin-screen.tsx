@@ -53,6 +53,8 @@ import { Switch } from "@/components/ui/switch";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { PilotPlanPage } from "@/components/astrolabe/pilot-plan-page";
+import { OpsCentreCard } from "@/components/astrolabe/ops-centre";
+import { WorkflowEditor } from "@/components/astrolabe/workflow-editor";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { NumberTicker, Tilt3D, RevealOnScroll } from "@/components/astrolabe/micro-interactions";
@@ -2895,6 +2897,8 @@ export function AdminScreen() {
       </header>
 
       <div className="space-y-4">
+        <OpsCentreCard />
+        <WorkflowEditor />
         <ProductionReadinessCard />
         <IngestionReportCard />
         <QuarantineTable />

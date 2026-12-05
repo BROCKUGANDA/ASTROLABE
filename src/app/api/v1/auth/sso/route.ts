@@ -1,0 +1,196 @@
+/**
+ * ASTROLABE API — /api/v1/auth/sso (POST)
+ *
+ * Completes an enterprise SSO federation. The IdP dance itself (redirects,
+ * ACS) is terminated by the deployment's proxy or a vetted SAML/OIDC
+ * library; this endpoint receives the *verified* assertion payload and
+ * issues the standard astrolabe_session cookie.
+ *
+ * Because signature verification here requires the raw signed bytes, this
+ * route expects the caller (the ACS handler or the proxy) to forward:
+ *   { provider, signingInput, signature, claims }
+ * where `signingInput` is the exact string the IdP signed and `claims` is
+ * the decoded JSON body. The signature is checked against
+ * ASTROLABE_SSO_CERT_PEM before any claim is trusted.
+ *
+ * When federation is not configured the route is closed (501) — never open.
+ */
+import { NextRequest } from "next/server";
+import { success, error } from "@/lib/api/envelope";
+import { employees, managers, hrbps } from "@/lib/data/pack";
+import { SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, type Session } from "@/lib/privacy/access";
+import { signSession } from "@/lib/privacy/access";
+import { appendAudit } from "@/lib/privacy/audit";
+import { logger } from "@/lib/logger";
+import {
+  assertionFingerprint,
+  sessionFromAssertion,
+  ssoConfig,
+  verifyRs256,
+  type VerifiedAssertion,
+} from "@/lib/auth/federation";
+
+export const dynamic = "force-dynamic";
+
+interface SsoBody {
+  provider?: "saml" | "oidc";
+  /** The exact bytes the IdP signed (base64url for JWT, or the raw SAML response). */
+  signingInput?: string;
+  /** Signature over signingInput, base64url. */
+  signature?: string;
+  /** Decoded claims: sub/nameId, groups/roles, iat/exp, assertion/token id. */
+  claims?: Record<string, unknown>;
+}
+
+function stringClaim(claims: Record<string, unknown>, ...keys: string[]): string | null {
+  for (const k of keys) {
+    const v = claims[k];
+    if (typeof v === "string" && v.length > 0) return v;
+  }
+  return null;
+}
+
+function stringArrayClaim(claims: Record<string, unknown>, key: string): string[] {
+  const v = claims[key];
+  if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
+  if (typeof v === "string" && v.length > 0) return [v];
+  return [];
+}
+
+export async function POST(req: NextRequest) {
+  const config = ssoConfig();
+  if (!config) {
+    return error(
+      "E_SSO_NOT_CONFIGURED",
+      "Enterprise SSO is not configured on this deployment.",
+      501,
+      {
+        hint: "Set ASTROLABE_SSO_PROVIDER/ISSUER/AUDIENCE/CERT_PEM/GROUP_MAP; see docs/enterprise.",
+      },
+    );
+  }
+
+  let body: SsoBody;
+  try {
+    body = (await req.json()) as SsoBody;
+  } catch {
+    return error("E_BAD_BODY", "Body must be JSON.", 400);
+  }
+  if (body.provider !== config.provider) {
+    return error(
+      "E_VALIDATION",
+      `Provider mismatch; this deployment is configured for ${config.provider}.`,
+      400,
+    );
+  }
+  const { signingInput, signature, claims } = body;
+  if (!signingInput || !signature || !claims || typeof claims !== "object") {
+    return error("E_VALIDATION", "signingInput, signature and claims are required.", 400);
+  }
+
+  // 1. Signature — before any claim is trusted.
+  if (!verifyRs256(signingInput, signature, config.certPem)) {
+    logger.warn("sso rejected: bad signature", { provider: config.provider });
+    return error("E_UNAUTHORIZED", "Assertion signature verification failed.", 401);
+  }
+
+  // 2. Issuer / audience / expiry.
+  const issuer = stringClaim(claims, "iss", "issuer");
+  const audience =
+    stringClaim(claims, "aud", "audience") ??
+    (Array.isArray(claims.aud)
+      ? ((claims.aud as unknown[]).find((x) => typeof x === "string") as string | undefined)
+      : null) ??
+    null;
+  if (issuer !== config.issuer) {
+    return error("E_UNAUTHORIZED", "Issuer mismatch.", 401);
+  }
+  if (audience !== config.audience) {
+    return error("E_UNAUTHORIZED", "Audience mismatch.", 401);
+  }
+  const exp = typeof claims.exp === "number" ? claims.exp : Number(claims.exp);
+  if (Number.isFinite(exp) && exp * 1000 < Date.now()) {
+    return error("E_UNAUTHORIZED", "Assertion expired.", 401);
+  }
+
+  // 3. Normalise into the verified-assertion shape.
+  const subject = stringClaim(claims, "sub", "nameId", "nameID", "NameID");
+  if (!subject) return error("E_VALIDATION", "Assertion carries no subject.", 400);
+  const assertion: VerifiedAssertion = {
+    subject,
+    displayName: stringClaim(claims, "name", "displayName", "given_name"),
+    groups: stringArrayClaim(claims, config.roleClaim),
+    issuedAt:
+      typeof claims.iat === "number"
+        ? claims.iat
+        : typeof claims.iat === "string"
+          ? Number(claims.iat) || null
+          : null,
+    assertionId: stringClaim(claims, "jti", "id", "assertionId", "AssertionID"),
+  };
+
+  // 4. Map groups → role and scope (same rules as the synthetic sign-in).
+  const result = sessionFromAssertion(assertion, config, (role, sub) => {
+    if (role === "manager") {
+      const mgr = managers.find((m) => m.id === sub);
+      if (mgr) return employees.filter((e) => e.managerId === mgr.id).map((e) => e.id);
+      return [];
+    }
+    if (role === "hrbp") {
+      const hrbp = hrbps.find((h) => h.id === sub);
+      if (hrbp) return employees.filter((e) => e.hrbpId === hrbp.id).map((e) => e.id);
+      return [];
+    }
+    if (role === "employee") return [sub];
+    return [];
+  });
+
+  if (!result.ok) {
+    logger.warn("sso rejected", { provider: config.provider, reason: result.reason });
+    appendAudit({
+      actor: subject,
+      actorRole: "system",
+      action: "auth.sso.rejected",
+      subject,
+      lawfulBasis: "legitimate_interests",
+      purpose: result.reason,
+    });
+    const status = result.reason === "replay" ? 409 : 403;
+    return error("E_FORBIDDEN", `Sign-in refused: ${result.reason}.`, status);
+  }
+
+  const { session, role, mappedFrom } = result;
+  const response = success(
+    {
+      signedInAs: { id: session.sub, role: session.role, name: session.name, scope: session.scope },
+      federatedFrom: config.provider,
+      mappedFromGroup: mappedFrom,
+      expiresAt: new Date(session.expiresAt * 1000).toISOString(),
+    },
+    { servedFrom: "live" },
+  );
+  response.cookies.set(SESSION_COOKIE, await signSession(session), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: SESSION_MAX_AGE_SECONDS,
+  });
+  appendAudit({
+    actor: session.sub,
+    actorRole: role,
+    action: "auth.sso.sign_in",
+    subject: session.sub,
+    lawfulBasis: "legitimate_interests",
+    purpose: `federated:${config.provider}`,
+  });
+  logger.info("sso sign-in", {
+    provider: config.provider,
+    role,
+    assertion: assertionFingerprint(assertion.assertionId, subject),
+  });
+  return response;
+}
+
+/** Session type re-export for route tests. */
+export type { Session };

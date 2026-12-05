@@ -30,6 +30,7 @@ import { addWorkingHours, calendarFor } from "@/lib/engine/calendar";
 import { resolveAsOf } from "@/lib/engine/clock";
 import type { IntakeSchema } from "@/lib/actions/actions";
 import { resolveOwnerFromDirectory, type OwnerResolution } from "./directory";
+import { persistRequest } from "./ledger";
 
 /** PRD §12 — a repeat of the same intent inside one day is a duplicate. */
 export const DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -338,6 +339,7 @@ export function commitIntake(assessment: IntakeAssessment): CommitResult {
   };
 
   serviceRequests.push(request);
+  persistRequest(request);
 
   const record: IntakeRecord = {
     requestId: id,

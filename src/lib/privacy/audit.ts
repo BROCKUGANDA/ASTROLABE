@@ -14,6 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { logger } from "../logger";
+import { persistRecord } from "../persistence/durable";
 
 export type LawfulBasis =
   "contract_necessary" | "legitimate_interests" | "consent" | "legal_obligation";
@@ -95,7 +96,21 @@ export function appendAudit(input: AuditWrite): AuditRow {
   };
   const row: AuditRow = { ...base, hash: digestOf(base) };
   rows.push(row);
+  // Durable write-through (§9): the chain survives a restart and stays
+  // verifiable; restoreAuditRows + verifyChain catch any tampering with
+  // the stored copy exactly as they catch tampering in memory.
+  persistRecord("audit", String(row.seq).padStart(6, "0"), row);
   return row;
+}
+
+/**
+ * Boot restore: replace the in-memory chain with the durable rows, in seq
+ * order. Verification is the caller's next step — a tampered store still
+ * restores, and verifyChain reports the break instead of hiding it.
+ */
+export function restoreAuditRows(restored: AuditRow[]): void {
+  const sorted = [...restored].sort((a, b) => a.seq - b.seq);
+  rows.splice(0, rows.length, ...sorted.map((r) => ({ ...r })));
 }
 
 export function readAuditChain(): AuditRow[] {
