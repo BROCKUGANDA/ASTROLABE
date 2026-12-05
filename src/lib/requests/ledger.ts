@@ -15,10 +15,7 @@
  * observes and mirrors those writes.
  */
 
-import {
-  serviceRequests,
-  type ServiceRequest,
-} from "@/lib/data/pack";
+import { serviceRequests, type ServiceRequest } from "@/lib/data/pack";
 import { persistRecord } from "@/lib/persistence/durable";
 
 function clone(r: ServiceRequest): ServiceRequest {

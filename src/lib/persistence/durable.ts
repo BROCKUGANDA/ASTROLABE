@@ -186,17 +186,25 @@ export interface RehydrateReport {
  */
 export async function rehydrateDurable(): Promise<RehydrateReport> {
   const backend = getDurableBackend();
-  const [auditRowsRaw, admitted, deadLetter, meta, workflowsRaw, policiesRaw, requestsRaw, escalationsRaw] =
-    await Promise.all([
-      backend.loadAll("audit"),
-      backend.loadAll("event_admitted"),
-      backend.loadAll("event_deadletter"),
-      backend.loadAll("event_meta"),
-      backend.loadAll("workflow"),
-      backend.loadAll("policy"),
-      backend.loadAll("request"),
-      backend.loadAll("escalation"),
-    ]);
+  const [
+    auditRowsRaw,
+    admitted,
+    deadLetter,
+    meta,
+    workflowsRaw,
+    policiesRaw,
+    requestsRaw,
+    escalationsRaw,
+  ] = await Promise.all([
+    backend.loadAll("audit"),
+    backend.loadAll("event_admitted"),
+    backend.loadAll("event_deadletter"),
+    backend.loadAll("event_meta"),
+    backend.loadAll("workflow"),
+    backend.loadAll("policy"),
+    backend.loadAll("request"),
+    backend.loadAll("escalation"),
+  ]);
 
   const auditMod = await import("@/lib/privacy/audit");
   auditMod.restoreAuditRows(

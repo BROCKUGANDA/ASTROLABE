@@ -195,7 +195,12 @@ describe("durable write-through + boot rehydrate (simulated restart)", () => {
       blockedDownstream: ["ob_badge"],
       openRequests: [],
       decisionRequested: "Unblock the stalled visa step",
-      namedOwner: { id: "HRBP-1", name: "Fatima", role: "HRBP", email: "fatima.hrbp@astrolabe.internal" },
+      namedOwner: {
+        id: "HRBP-1",
+        name: "Fatima",
+        role: "HRBP",
+        email: "fatima.hrbp@astrolabe.internal",
+      },
       createdAt: new Date().toISOString(),
       consentStatement: {
         sharedWithHrbp: ["journey state"],
@@ -203,7 +208,12 @@ describe("durable write-through + boot rehydrate (simulated restart)", () => {
         freeTextExcluded: true,
       },
     };
-    recordEscalation({ packet, rootCause: "visa stalled", employee, nowIso: "2024-10-19T10:00:00Z" });
+    recordEscalation({
+      packet,
+      rootCause: "visa stalled",
+      employee,
+      nowIso: "2024-10-19T10:00:00Z",
+    });
 
     // A runtime-created request plus a mutated snapshot of a seed request,
     // both persisted through the ledger seam.
@@ -236,7 +246,10 @@ describe("durable write-through + boot rehydrate (simulated restart)", () => {
     clearWorkflows();
     clearPolicies();
     clearEscalations();
-    serviceRequests.splice(serviceRequests.findIndex((r) => r.id === RUNTIME_REQUEST_ID), 1);
+    serviceRequests.splice(
+      serviceRequests.findIndex((r) => r.id === RUNTIME_REQUEST_ID),
+      1,
+    );
     expect(auditCount()).toBe(0);
     expect(escalationById(escalationId)).toBeNull();
 
