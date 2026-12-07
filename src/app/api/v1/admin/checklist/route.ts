@@ -433,8 +433,8 @@ const ITEMS: ChecklistItem[] = [
     title: "CSP + HSTS + frame-ancestors + security headers (PRD §23-454)",
     status: "pass",
     evidence:
-      "src/middleware.ts adds 7 security headers to ALL responses: CSP (default-src 'self'; script 'unsafe-inline'+'unsafe-eval'; frame-ancestors 'none'; base-uri 'self'), X-Content-Type-Options nosniff, X-Frame-Options DENY, Referrer-Policy, Permissions-Policy, HSTS.",
-    file: "src/middleware.ts",
+      "src/proxy.ts adds 7 security headers to ALL responses: CSP (default-src 'self'; script 'unsafe-inline'+'unsafe-eval'; frame-ancestors 'none'; base-uri 'self'), X-Content-Type-Options nosniff, X-Frame-Options DENY, Referrer-Policy, Permissions-Policy, HSTS.",
+    file: "src/proxy.ts",
   },
   {
     id: "43",

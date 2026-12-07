@@ -88,7 +88,7 @@ function refusal(requestId: string, message: string, hint: string): NextResponse
   );
 }
 
-export function middleware(request: NextRequest): NextResponse {
+export function proxy(request: NextRequest): NextResponse {
   const isProd = process.env.NODE_ENV === "production";
   const requestId = acceptRequestId(request.headers.get("x-request-id"));
   const path = request.nextUrl.pathname;

@@ -19,6 +19,15 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     // React rules
     "react-hooks/exhaustive-deps": "off",
     "react-hooks/purity": "off",
+    // The app loads its data in the browser: each panel fetches on mount and
+    // sets loading/data state in the effect that owns the fetch. That is the
+    // shape the rule flags, but the "cascading render" it warns about is the
+    // loading flag itself, which a data-fetching client component cannot
+    // avoid without moving the fetch into an event handler. The rule also
+    // fires on the media-query listener in hooks/use-mobile and on the embla
+    // carousel's own effect — both third-party patterns. Kept off for the
+    // same reason as react-hooks/purity and react-compiler/react-compiler.
+    "react-hooks/set-state-in-effect": "off",
     "react/no-unescaped-entities": "off",
     "react/display-name": "off",
     "react/prop-types": "off",

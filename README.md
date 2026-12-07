@@ -186,7 +186,7 @@ manually pushed tags; the deployed artifact is the image built on the box.
 
 ### Hardening
 
-`src/middleware.ts` is the whole surface, and each choice is a trade rather than a
+`src/proxy.ts` is the whole surface, and each choice is a trade rather than a
 default:
 
 - **CSP.** `script-src` keeps `'unsafe-inline'` (Next emits inline bootstrap scripts and

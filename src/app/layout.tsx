@@ -57,7 +57,7 @@ export const metadata: Metadata = {
   },
   manifest: "/manifest.webmanifest",
   // The shell is public; everything behind a session is not, and the API says
-  // so itself with X-Robots-Tag (see src/middleware.ts).
+  // so itself with X-Robots-Tag (see src/proxy.ts).
   robots: {
     index: true,
     follow: true,

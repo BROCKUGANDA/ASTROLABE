@@ -137,7 +137,7 @@ route calls `guard()` first and appends an audit row.
 `privacy/access.ts`), 12-hour sessions, row-level scoping by role, separate
 revocable admin/judge keys compared in constant time, re-authentication
 window enforced for pulse/export reads (`privacy/guard.ts`), CSP and
-security headers in `src/middleware.ts`, rate limiting keyed on
+security headers in `src/proxy.ts`, rate limiting keyed on
 edge-set client identity, audit hash chain. Development defaults exist
 *outside production only* so a fresh clone demos; in production an unset
 secret matches nothing.
