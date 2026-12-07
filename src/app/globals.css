@@ -358,6 +358,11 @@
     border-radius: 2px;
     box-shadow: 0 0 8px rgba(159, 18, 57, 0.5);
   }
+  /* Neutral — used where a state is informational, not a band. */
+  .ast-dot-neutral {
+    background: var(--status-neutral);
+    box-shadow: 0 0 8px rgba(100, 116, 139, 0.45);
+  }
 
   /* Focus ring — visible everywhere */
   .ast-focus:focus-visible {

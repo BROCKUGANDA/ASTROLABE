@@ -31,6 +31,50 @@ export interface AppConfig {
   databaseUrl: string;
   /** Whether DATABASE_URL was provided. */
   databaseUrlSet: boolean;
+  /**
+   * Whether the synthetic demo environment is reachable.
+   *
+   * ASTROLABE ships as a demonstration built entirely on fictional people, so
+   * the demo is on by default — a public visitor is told what they are looking
+   * at rather than being shown an empty sign-in. A deployment that carries
+   * real data sets ASTROLABE_DEMO_MODE=off, and the demo entry points refuse
+   * themselves: the sign-in screen hides the personas, the API refuses to
+   * mint a synthetic session, and the console's role picker disappears.
+   *
+   * Read live rather than cached at boot, so a deployment (and a test) can
+   * flip it without a restart.
+   */
+  readonly demoMode: boolean;
+  /**
+   * Whether the privileged demo consoles (Operations, Judge) may be opened
+   * without a token.
+   *
+   * The synthetic personas are harmless — they are fictional people in a
+   * fictional pack. The operations console is not harmless: it can edit the
+   * service directory, publish workflow versions and read the audit chain.
+   * So it is off in production unless a deployment turns it on explicitly,
+   * and in production the real way in is federation (an IdP group mapped to
+   * the administrator role) or the operator's own admin token.
+   */
+  readonly demoAdmin: boolean;
+}
+
+/**
+ * Whether the synthetic demo environment is reachable right now.
+ * See `AppConfig.demoMode`.
+ */
+export function demoModeEnabled(): boolean {
+  return (process.env.ASTROLABE_DEMO_MODE ?? "on").toLowerCase() !== "off";
+}
+
+/**
+ * Whether the privileged demo consoles are reachable right now.
+ * See `AppConfig.demoAdmin`.
+ */
+export function demoAdminEnabled(): boolean {
+  const explicit = process.env.ASTROLABE_DEMO_ADMIN;
+  if (explicit !== undefined) return explicit.toLowerCase() !== "off";
+  return process.env.NODE_ENV !== "production";
 }
 
 let cached: AppConfig | null = null;
@@ -61,6 +105,12 @@ export function validateConfig(): AppConfig {
     version,
     databaseUrl,
     databaseUrlSet: Boolean(databaseUrl),
+    get demoMode() {
+      return demoModeEnabled();
+    },
+    get demoAdmin() {
+      return demoAdminEnabled();
+    },
   };
 
   // Log config state without secrets. databaseUrl itself is never logged —
@@ -69,6 +119,7 @@ export function validateConfig(): AppConfig {
     nodeEnv: cached.nodeEnv,
     version: cached.version,
     databaseUrlSet: cached.databaseUrlSet,
+    demoMode: cached.demoMode,
     logLevel: process.env.LOG_LEVEL ?? "(default)",
   });
 

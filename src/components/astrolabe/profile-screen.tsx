@@ -12,10 +12,13 @@ import {
   ShieldCheck,
   Edit3,
   Download,
+  LogOut,
+  RefreshCw,
 } from "lucide-react";
-import { useAppStore } from "@/lib/store/app-store";
+import { useAppStore, type ActiveSession } from "@/lib/store/app-store";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { reauthenticate } from "@/lib/session-client";
 
 interface ProfileData {
   displayName: string;
@@ -38,9 +41,81 @@ export function ProfileScreen() {
   const locale = useAppStore((s) => s.locale);
   const employeeId = useAppStore((s) => s.currentEmployeeId);
   const setView = useAppStore((s) => s.setView);
+  const session = useAppStore((s) => s.session);
+  const signOutAction = useAppStore((s) => s.signOut);
   const ar = locale === "ar";
   const [data, setData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [reauthenticating, setReauthenticating] = useState(false);
+
+  /**
+   * Export the employee's own record.
+   *
+   * The button used to fire a toast and do nothing, which is worse than no
+   * button: it told the employee their data was on its way. The export is a
+   * real endpoint that requires a fresh sign-in, so the flow is: re-authenticate,
+   * then download the JSON the server produced.
+   */
+  async function exportProfile() {
+    setExporting(true);
+    try {
+      const fresh = await reauthenticate();
+      if (!fresh) {
+        toast.error(
+          ar ? "تحتاج إلى تسجيل دخول جديد قبل التصدير." : "Sign in again before exporting.",
+        );
+        return;
+      }
+      const res = await fetch(`/api/v1/me/data?format=json&employeeId=${employeeId}`);
+      if (!res.ok) {
+        toast.error(
+          ar ? "تعذّر التصدير. حاول مرة أخرى." : "The export failed. Please try again.",
+        );
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `astrolabe-my-data-${employeeId}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      toast.success(
+        ar ? "تم تنزيل بياناتك." : "Your data has been downloaded.",
+      );
+    } catch {
+      toast.error(ar ? "تعذّر التصدير." : "The export failed.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  /** Sign out and return to the door. */
+  async function handleSignOut(scope: "this-device" | "all") {
+    setSigningOut(true);
+    await signOutAction(scope);
+    // The gate re-checks the session on load, so a reload is the honest way
+    // back to the sign-in screen.
+    window.location.reload();
+  }
+
+  /** Refresh the session without re-typing anything. */
+  async function handleReauthenticate() {
+    setReauthenticating(true);
+    const ok = await reauthenticate();
+    setReauthenticating(false);
+    if (ok) {
+      toast.success(ar ? "تم تجديد الجلسة." : "Your session has been refreshed.");
+    } else {
+      toast.error(
+        ar ? "تعذّر تجديد الجلسة. سجّل الدخول من جديد." : "Could not refresh the session. Sign in again.",
+      );
+    }
+  }
 
   useEffect(() => {
     (async () => {
@@ -269,9 +344,18 @@ export function ProfileScreen() {
         </div>
       </div>
 
+      {/* Session — who is signed in, for how long, and the way out */}
+      <SessionCard
+        session={session}
+        ar={ar}
+        busy={signingOut || reauthenticating}
+        onRefresh={() => void handleReauthenticate()}
+        onSignOutAll={() => void handleSignOut("all")}
+        onSignOutHere={() => void handleSignOut("this-device")}
+      />
+
       {/* Actions */}
-      <div className="flex flex-wrap gap-3">
-        <button
+      <div className="flex flex-wrap gap-3">        <button
           onClick={() => setView("me")}
           className="ast-focus inline-flex items-center gap-2 h-11 px-5 rounded-[10px] text-[13px] font-semibold"
           style={{ background: "var(--brand-500)", color: "var(--surface-0)" }}
@@ -280,8 +364,9 @@ export function ProfileScreen() {
           {ar ? "الخصوصية والبيانات" : "Privacy & data"}
         </button>
         <button
-          onClick={() => toast.success(ar ? "جارٍ التصدير…" : "Exporting…")}
-          className="ast-focus inline-flex items-center gap-2 h-11 px-5 rounded-[10px] text-[13px] font-medium"
+          onClick={exportProfile}
+          disabled={exporting}
+          className="ast-focus inline-flex items-center gap-2 h-11 px-5 rounded-[10px] text-[13px] font-medium disabled:opacity-60"
           style={{
             background: "var(--surface-2)",
             border: "1px solid var(--border)",
@@ -289,9 +374,163 @@ export function ProfileScreen() {
           }}
         >
           <Download className="w-4 h-4" strokeWidth={1.75} />
-          {ar ? "تصدير ملفي" : "Export my profile"}
+          {exporting
+            ? ar
+              ? "جارٍ التصدير…"
+              : "Exporting…"
+            : ar
+              ? "تصدير ملفي"
+              : "Export my profile"}
+        </button>
+        <button
+          onClick={() => handleSignOut("all")}
+          disabled={signingOut}
+          className="ast-focus inline-flex items-center gap-2 h-11 px-5 rounded-[10px] text-[13px] font-medium disabled:opacity-60"
+          style={{
+            background: "transparent",
+            border: "1px solid var(--border)",
+            color: "var(--text-mid)",
+          }}
+        >
+          <LogOut className="w-4 h-4" strokeWidth={1.75} />
+          {ar ? "تسجيل الخروج" : "Sign out"}
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The session card.
+ *
+ * A person who is signed in should be able to see that plainly: who the
+ * session is, how long it has left, when it was last proved fresh, and the
+ * two ways out — this browser, or every browser. The countdown is against the
+ * server's own expiry, so it cannot drift into promising more time than the
+ * server will give.
+ */
+function SessionCard({
+  session,
+  ar,
+  busy,
+  onRefresh,
+  onSignOutAll,
+  onSignOutHere,
+}: {
+  session: ActiveSession | null;
+  ar: boolean;
+  busy: boolean;
+  onRefresh: () => void;
+  onSignOutAll: () => void;
+  onSignOutHere: () => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  if (!session) {
+    return (
+      <div className="ast-card p-5">
+        <h3 className="text-[14px] font-semibold" style={{ color: "var(--text-hi)" }}>
+          {ar ? "الجلسة" : "Session"}
+        </h3>
+        <p className="mt-1 text-[12px]" style={{ color: "var(--text-mid)" }}>
+          {ar ? "لا توجد جلسة في هذا المتصفح." : "No session is held in this browser."}
+        </p>
+      </div>
+    );
+  }
+
+  const remainingMs = new Date(session.expiresAt).getTime() - now;
+  const expired = remainingMs <= 0;
+  const minutes = Math.floor(remainingMs / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const remainingLabel =
+    expired
+      ? ar
+        ? "منتهية"
+        : "expired"
+      : hours >= 1
+        ? ar
+          ? `${hours} س ${minutes % 60} د`
+          : `${hours}h ${minutes % 60}m`
+        : ar
+          ? `${minutes} د`
+          : `${minutes}m`;
+
+  const scopeLabel =
+    Array.isArray(session.scope)
+      ? `${session.scope.length} ${ar ? "سجل" : session.scope.length === 1 ? "record" : "records"}`
+      : session.scope;
+
+  return (
+    <div className="ast-card p-5">
+      <div className="flex items-center gap-2 mb-3">
+        <ShieldCheck className="w-4 h-4" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+        <h3 className="text-[14px] font-semibold" style={{ color: "var(--text-hi)" }}>
+          {ar ? "الجلسة" : "Session"}
+        </h3>
+        <span
+          className="ms-auto rounded-full px-2 py-0.5 text-[10px] tabular"
+          style={{
+            background: expired ? "rgba(220,38,38,0.10)" : "rgba(22,154,165,0.10)",
+            border: `1px solid ${expired ? "rgba(220,38,38,0.35)" : "rgba(22,154,165,0.30)"}`,
+            color: expired ? "var(--status-friction)" : "var(--brand-400)",
+          }}
+        >
+          {remainingLabel}
+        </span>
+      </div>
+
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[12px]">
+        <dt style={{ color: "var(--text-lo)" }}>{ar ? "الحساب" : "Signed in as"}</dt>
+        <dd style={{ color: "var(--text-hi)" }}>{session.name}</dd>
+        <dt style={{ color: "var(--text-lo)" }}>{ar ? "الدور" : "Role"}</dt>
+        <dd style={{ color: "var(--text-hi)" }}>{session.role}</dd>
+        <dt style={{ color: "var(--text-lo)" }}>{ar ? "النطاق" : "Scope"}</dt>
+        <dd style={{ color: "var(--text-hi)" }}>{scopeLabel}</dd>
+      </dl>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={busy}
+          className="ast-focus inline-flex h-9 items-center gap-2 rounded-[10px] px-3 text-[12px] font-medium disabled:opacity-60"
+          style={{ background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-hi)" }}
+        >
+          <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+          {ar ? "تجديد الجلسة" : "Refresh session"}
+        </button>
+        <button
+          type="button"
+          onClick={onSignOutHere}
+          disabled={busy}
+          className="ast-focus inline-flex h-9 items-center gap-2 rounded-[10px] px-3 text-[12px] font-medium disabled:opacity-60"
+          style={{ background: "transparent", border: "1px solid var(--border)", color: "var(--text-mid)" }}
+        >
+          {ar ? "خروج من هذا الجهاز فقط" : "Sign out on this device"}
+        </button>
+        <button
+          type="button"
+          onClick={onSignOutAll}
+          disabled={busy}
+          className="ast-focus inline-flex h-9 items-center gap-2 rounded-[10px] px-3 text-[12px] font-medium disabled:opacity-60"
+          style={{ background: "transparent", border: "1px solid var(--border)", color: "var(--text-mid)" }}
+        >
+          <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
+          {ar ? "خروج من كل الأجهزة" : "Sign out everywhere"}
+        </button>
+      </div>
+
+      <p className="mt-3 text-[11px] leading-relaxed" style={{ color: "var(--text-lo)" }}>
+        {ar
+          ? "كل جلسة تُسجَّل في سجل التدقيق مع من قرأ ماذا. إنهاء الجلسة من كل الأجهزة يُبطل الجلسات المفتوحة في كل المتصفحات."
+          : "Every session is written to the audit log with who read what. Signing out everywhere invalidates the sessions open in every browser."}
+      </p>
     </div>
   );
 }
@@ -304,8 +543,7 @@ function DetailCard({
   icon: typeof Mail;
   label: string;
   value: string;
-}) {
-  return (
+}) {  return (
     <div className="ast-card p-4 flex items-center gap-3">
       <div
         className="flex items-center justify-center w-9 h-9 rounded-full shrink-0"

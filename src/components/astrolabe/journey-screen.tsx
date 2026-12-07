@@ -1446,13 +1446,6 @@ export function JourneyScreen() {
               <StickyStageRail data={data} locale={locale} />
               <StepList data={data} events={events} locale={locale} />
               <Timeline events={events} locale={locale} />
-
-              <p
-                className="text-[11px] font-mono tabular text-center pt-2 pb-4"
-                style={{ color: "var(--text-lo)" }}
-              >
-                {data.engineVersion} · {data.mapVersion} · {data.corpusVersion}
-              </p>
             </>
           )
         ) : null}

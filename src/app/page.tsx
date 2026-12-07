@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   motion,
   AnimatePresence,
@@ -30,9 +30,16 @@ import {
   HelpCircle,
   UserCircle,
   MoreHorizontal,
+  LogOut,
 } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
-import { ensureSession, invalidateSession, type ConsoleRole } from "@/lib/session-client";
+import {
+  ensureSession,
+  fetchEntryConfig,
+  invalidateSession,
+  type ConsoleRole,
+} from "@/lib/session-client";
+import { DEMO_PERSONAS } from "@/lib/data/personas";
 import { TodayScreen } from "@/components/astrolabe/today-screen";
 import { JourneyScreen } from "@/components/astrolabe/journey-screen";
 import { AskScreen } from "@/components/astrolabe/ask-screen";
@@ -47,6 +54,7 @@ import { AdminScreen } from "@/components/astrolabe/admin-screen";
 import { ServiceOwnerScreen } from "@/components/astrolabe/service-owner-screen";
 import { QuickActionOrb } from "@/components/astrolabe/quick-action-orb";
 import { Astrolabe3D } from "@/components/three/astrolabe";
+import { SignInScreen } from "@/components/astrolabe/sign-in-screen";
 import { NotificationsBell } from "@/components/astrolabe/notifications-bell";
 import { ConstellationBg } from "@/components/astrolabe/constellation-bg";
 import { PolicySearchModal } from "@/components/astrolabe/policy-search";
@@ -110,21 +118,9 @@ const ROLES: { id: Role; label: string; labelAr: string; Icon: typeof Compass; a
     },
   ];
 
-const EMPLOYEES = [
-  { id: "E-1042", name: "Maria Santos", journey: "Onboarding · Day 5", loc: "DXB" },
-  { id: "E-1043", name: "Daniel Okonkwo", journey: "Onboarding · Visa", loc: "DXB" },
-  { id: "E-1044", name: "Aisha Rahman", journey: "Mobility · Effective", loc: "AUH" },
-  { id: "E-1045", name: "James Park", journey: "Onboarding · Day 1", loc: "DXB" },
-  { id: "E-1046", name: "Sara Kovač", journey: "Mobility · Handover", loc: "DXB" },
-  // The brief's hidden scenario. Without this row neither the header
-  // picker nor ⌘K could reach her, and she is the only carrier of the EN
-  // family, the duplicate/ownerless requests and the leave-window pause.
-  { id: "E-1047", name: "Nadia Haddad", journey: "Onboarding · Visa stalled", loc: "DXB" },
-];
-
-// Injected by the Docker build from the release tag (see Dockerfile and
-// scripts/deploy-vps.sh); the fallback keeps local dev honest.
-const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "1.0.0";
+// The synthetic people the demo can be entered as. The list lives in
+// @/lib/data/personas so the sign-in screen and the scenario picker can never
+// drift apart.
 
 export default function Home() {
   const view = useAppStore((s) => s.view);
@@ -140,11 +136,49 @@ export default function Home() {
   const commandPaletteOpen = useAppStore((s) => s.commandPaletteOpen);
   const setCommandPalette = useAppStore((s) => s.setCommandPalette);
   const degradedLevel = useAppStore((s) => s.degradedLevel);
+  const setActiveSession = useAppStore((s) => s.setSession);
+  const sessionStatus = useAppStore((s) => s.sessionStatus);
+  const activeSession = useAppStore((s) => s.session);
+  const markSessionExpired = useAppStore((s) => s.markSessionExpired);
+  const signOutAction = useAppStore((s) => s.signOut);
+
+  /** Sign out from anywhere in the shell — the sheet, the profile, the door. */
+  const signOutNow = useCallback(async () => {
+    await signOutAction("all");
+    window.location.reload();
+  }, [signOutAction]);
 
   const dir = locale === "ar" ? "rtl" : "ltr";
   const [scrolled, setScrolled] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
+
+  // What this deployment offers at the door: the sign-in methods, the
+  // consoles, and whether this browser already holds a session.
+  const [entryConfig, setEntryConfig] = useState<
+    Awaited<ReturnType<typeof fetchEntryConfig>>
+  >(null);
+
+  // Which consoles this deployment offers. A deployment that has turned the
+  // demo off shows no role picker at all: the identity provider decides who
+  // you are, and the picker would be a lie.
+  const visibleRoles = useMemo(() => {
+    const offered = entryConfig?.roles;
+    if (!offered) return ROLES;
+    return ROLES.filter((r) => offered.includes(r.id));
+  }, [entryConfig]);
+  const showDemoPickers = visibleRoles.length > 0;
+
+  // Who the footer says you are. The console knows the role and the synthetic
+  // person; the footer shows the human name where there is one.
+  const signedInLabel = useMemo(() => {
+    if (role === "employee") {
+      const persona = DEMO_PERSONAS.find((p) => p.id === employeeId);
+      return persona ? (locale === "ar" ? persona.nameAr : persona.name) : employeeId;
+    }
+    const console = ROLES.find((r) => r.id === role);
+    return console ? (locale === "ar" ? console.labelAr : console.label) : role;
+  }, [role, employeeId, locale]);
 
   // Publish the header's real height as --app-header-h. It differs per
   // breakpoint (56px brand row on phones, tab strip on tablet/desktop) and
@@ -182,17 +216,83 @@ export default function Home() {
     key: "",
     state: "pending",
   });
+
+  // ── the door ──
+  // A browser that already holds a live session walks straight in; one that
+  // does not gets the sign-in screen. The console is never entered by
+  // assumption, which is what makes the platform safe to publish: no session,
+  // no data.
+  const [gate, setGate] = useState<"checking" | "signed-out" | "signed-in">("checking");
+
   useEffect(() => {
+    let cancelled = false;
+    void fetchEntryConfig().then((cfg) => {
+      if (cancelled) return;
+      setEntryConfig(cfg);
+      const held = cfg?.session;
+      if (!held) {
+        setActiveSession(null);
+        setGate("signed-out");
+        return;
+      }
+      // Adopt the identity the server already holds rather than the one this
+      // browser remembered.
+      const serverRole = (held.role as ConsoleRole) ?? "employee";
+      if (serverRole !== role) setRole(serverRole);
+      if (serverRole === "employee" && held.id && held.id !== employeeId) {
+        setEmployee(held.id);
+      }
+      setActiveSession(held);
+      setGate("signed-in");
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Runs once: the gate opens or it does not.
+  }, []);
+  const handleSignedIn = useCallback(
+    (result: { role: string; employeeId?: string }) => {
+      const nextRole = (result.role as ConsoleRole) ?? "employee";
+      if (nextRole !== role) setRole(nextRole);
+      if (result.employeeId && result.employeeId !== employeeId) {
+        setEmployee(result.employeeId);
+      }
+      setSession({ key: `${nextRole}:${result.employeeId ?? employeeId}`, state: "ready" });
+      setGate("signed-in");
+    },
+    [role, employeeId, setRole, setEmployee],
+  );  // ── the session clock ──
+  // When the server's session expires, the console closes itself and returns
+  // to the door rather than sitting on data it can no longer fetch. The
+  // timeout is armed against the server's own expiry, not a guess.
+  useEffect(() => {
+    if (!activeSession) return;
+    const remaining = new Date(activeSession.expiresAt).getTime() - Date.now();
+    if (remaining <= 0) {
+      markSessionExpired();
+      return;
+    }
+    const timer = window.setTimeout(
+      () => markSessionExpired(),
+      Math.min(remaining, 2_147_483_647),
+    );
+    return () => window.clearTimeout(timer);
+  }, [activeSession, markSessionExpired]);
+
+  // A signed-out or expired session is the door, whatever the gate thought.
+  const effectiveGate = sessionStatus === "signed-out" ? "signed-out" : gate;
+
+  useEffect(() => {
+    if (effectiveGate !== "signed-in") return;
     const key = `${role}:${employeeId}`;
     let cancelled = false;
-    invalidateSession();
     void ensureSession(role as ConsoleRole, employeeId).then((ok) => {
       if (!cancelled) setSession({ key, state: ok ? "ready" : "failed" });
     });
     return () => {
       cancelled = true;
     };
-  }, [role, employeeId]);
+  }, [role, employeeId, effectiveGate]);
   // Derived, so a role change reads as "pending" without a second render pass.
   const sessionState = session.key === `${role}:${employeeId}` ? session.state : "pending";
 
@@ -210,6 +310,37 @@ export default function Home() {
   }, [commandPaletteOpen, setCommandPalette]);
 
   const showHero = role === "employee" && view === "today" && !scrolled;
+
+  // ── before the door ──
+  // The gate is checked once on load. Until the server has answered, the
+  // page shows the instrument and nothing else — no console chrome that
+  // would flash for a browser that is already signed in.
+  if (effectiveGate === "checking") {
+    return (
+      <div
+        className="flex min-h-dvh flex-col items-center justify-center gap-4"
+        style={{ color: "var(--text-hi)" }}
+      >
+        <ConstellationBg />
+        <div
+          className="flex h-12 w-12 items-center justify-center rounded-full"
+          style={{
+            background: "radial-gradient(circle at 30% 30%, rgba(22,154,165,0.40), rgba(11,17,28,0.4))",
+            border: "1px solid rgba(22,154,165,0.40)",
+          }}
+        >
+          <Compass className="h-5 w-5 animate-spin" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+        </div>
+        <span className="text-[10px] uppercase tracking-[0.2em]" style={{ color: "var(--text-lo)" }}>
+          ASTROLABE
+        </span>
+      </div>
+    );
+  }
+
+  if (effectiveGate === "signed-out") {
+    return <SignInScreen config={entryConfig} onSignedIn={handleSignedIn} />;
+  }
 
   return (
     <div
@@ -391,6 +522,7 @@ export default function Home() {
         </div>
 
         {/* Row 3: Role switcher + scenario picker (tablet and up) */}
+        {showDemoPickers && (
         <div className="hidden md:block border-t" style={{ borderColor: "var(--border-soft)" }}>
           <div className="ast-scroll-x max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center gap-2 overflow-x-auto">
             <span
@@ -399,7 +531,7 @@ export default function Home() {
             >
               {locale === "ar" ? "الوضع" : "Role"}
             </span>
-            {ROLES.map((r) => {
+            {visibleRoles.map((r) => {
               const Icon = r.Icon;
               const isActive = role === r.id;
               return (
@@ -440,7 +572,7 @@ export default function Home() {
                     color: "var(--text-hi)",
                   }}
                 >
-                  {EMPLOYEES.map((e) => (
+                  {DEMO_PERSONAS.map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.id} · {e.name} ({e.journey})
                     </option>
@@ -450,11 +582,13 @@ export default function Home() {
             )}
           </div>
         </div>
+        )}
 
         {/* Row 3 (phones): the pill rows above are desktop-only. Seven tabs plus
             six roles would pin roughly 180px of chrome to the top of a 667px
             screen, so phones get one compact bar and a bottom tab bar. Both
             pickers stay native selects — the whole demo set remains reachable. */}
+        {showDemoPickers && (
         <div className="md:hidden border-t" style={{ borderColor: "var(--border-soft)" }}>
           <div className="px-4 h-12 flex items-center gap-2">
             <label htmlFor="mobile-role" className="sr-only">
@@ -471,7 +605,7 @@ export default function Home() {
                 color: "var(--text-hi)",
               }}
             >
-              {ROLES.map((r) => (
+              {visibleRoles.map((r) => (
                 <option key={r.id} value={r.id}>
                   {locale === "ar" ? r.labelAr : r.label}
                 </option>
@@ -493,7 +627,7 @@ export default function Home() {
                     color: "var(--text-hi)",
                   }}
                 >
-                  {EMPLOYEES.map((e) => (
+                  {DEMO_PERSONAS.map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.name}
                     </option>
@@ -503,6 +637,7 @@ export default function Home() {
             )}
           </div>
         </div>
+        )}
 
         {/* Degraded banner */}
         {degradedLevel !== "L0" && (
@@ -693,30 +828,57 @@ export default function Home() {
               </p>
             </div>
 
-            {/* Engine + versions */}
+            {/* How it works — the platform's promises, not its version numbers.
+                Build numbers and latency figures belong to an operations
+                console; on a public page they are decoration, and decoration
+                that ages badly. */}
             <div>
               <h4
                 className="text-[10px] uppercase tracking-[0.16em] mb-2"
                 style={{ color: "var(--text-lo)" }}
               >
-                {locale === "ar" ? "المحرك" : "Engine"}
+                {locale === "ar" ? "كيف يعمل" : "How it works"}
               </h4>
-              <ul className="space-y-1 text-[11px] tabular" style={{ color: "var(--text-mid)" }}>
-                <li className="flex justify-between">
-                  <span>{locale === "ar" ? "إصدار المحرك" : "Engine"}</span>
-                  <span style={{ color: "var(--text-hi)" }}>1.0.0</span>
+              <ul className="space-y-1 text-[11px]" style={{ color: "var(--text-mid)" }}>
+                <li className="flex items-start gap-1.5">
+                  <ShieldCheck
+                    className="w-3 h-3 mt-[2px] shrink-0"
+                    style={{ color: "var(--brand-400)" }}
+                    strokeWidth={1.75}
+                  />
+                  {locale === "ar"
+                    ? "محرك حتمي يقرر، والنموذج يشرح فقط"
+                    : "A deterministic engine decides; the model only explains"}
                 </li>
-                <li className="flex justify-between">
-                  <span>{locale === "ar" ? "إصدار الخريطة" : "Map"}</span>
-                  <span style={{ color: "var(--text-hi)" }}>1.0.0</span>
+                <li className="flex items-start gap-1.5">
+                  <ShieldCheck
+                    className="w-3 h-3 mt-[2px] shrink-0"
+                    style={{ color: "var(--brand-400)" }}
+                    strokeWidth={1.75}
+                  />
+                  {locale === "ar"
+                    ? "كل إجابة عن سياسة تستشهد بمصدرها"
+                    : "Every policy answer carries its source"}
                 </li>
-                <li className="flex justify-between">
-                  <span>{locale === "ar" ? "إصدار السياسات" : "Corpus"}</span>
-                  <span style={{ color: "var(--text-hi)" }}>2024-Q4</span>
+                <li className="flex items-start gap-1.5">
+                  <ShieldCheck
+                    className="w-3 h-3 mt-[2px] shrink-0"
+                    style={{ color: "var(--brand-400)" }}
+                    strokeWidth={1.75}
+                  />
+                  {locale === "ar"
+                    ? "التصعيد يُسمّى إنساناً مسؤولاً"
+                    : "Escalations name a responsible human"}
                 </li>
-                <li className="flex justify-between">
-                  <span>{locale === "ar" ? "حزمة البيانات" : "Data pack"}</span>
-                  <span style={{ color: "var(--text-hi)" }}>synthetic</span>
+                <li className="flex items-start gap-1.5">
+                  <ShieldCheck
+                    className="w-3 h-3 mt-[2px] shrink-0"
+                    style={{ color: "var(--brand-400)" }}
+                    strokeWidth={1.75}
+                  />
+                  {locale === "ar"
+                    ? "كل جلسة تُسجَّل في سجل تدقيق"
+                    : "Every session is written to the audit log"}
                 </li>
               </ul>
             </div>
@@ -765,43 +927,41 @@ export default function Home() {
               </ul>
             </div>
 
-            {/* Health */}
+            {/* This environment — what the visitor is actually looking at */}
             <div>
               <h4
                 className="text-[10px] uppercase tracking-[0.16em] mb-2"
                 style={{ color: "var(--text-lo)" }}
               >
-                {locale === "ar" ? "الصحة" : "Health"}
+                {locale === "ar" ? "هذه البيئة" : "This environment"}
               </h4>
               <div className="space-y-1.5 text-[11px]">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span style={{ color: "var(--text-mid)" }}>
-                    {locale === "ar" ? "الحالة" : "Status"}
+                    {locale === "ar" ? "البيانات" : "Data"}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="ast-dot ast-dot-steady" />
-                    <span style={{ color: "var(--status-steady)" }}>
-                      {locale === "ar" ? "كل الأنظمة تعمل" : "All systems"}
+                    <span className="ast-dot ast-dot-neutral" />
+                    <span style={{ color: "var(--text-hi)" }}>
+                      {locale === "ar" ? "تركيبية بالكامل" : "Synthetic only"}
                     </span>
                   </span>
                 </div>
-                <div className="flex items-center justify-between tabular">
+                <div className="flex items-center justify-between gap-2">
                   <span style={{ color: "var(--text-mid)" }}>
-                    {locale === "ar" ? "زمن الاستجابة" : "Hot p95"}
+                    {locale === "ar" ? "أنت مسجّل الدخول باسم" : "Signed in as"}
                   </span>
-                  <span style={{ color: "var(--text-hi)" }}>28ms</span>
+                  <span className="truncate" style={{ color: "var(--text-hi)" }}>
+                    {signedInLabel}
+                  </span>
                 </div>
-                <div className="flex items-center justify-between tabular">
+                <div className="flex items-center justify-between gap-2">
                   <span style={{ color: "var(--text-mid)" }}>
-                    {locale === "ar" ? "معدل الامتناع" : "Abstain rate"}
+                    {locale === "ar" ? "السجل" : "Audit"}
                   </span>
-                  <span style={{ color: "var(--text-hi)" }}>12%</span>
-                </div>
-                <div className="flex items-center justify-between tabular">
-                  <span style={{ color: "var(--text-mid)" }}>
-                    {locale === "ar" ? "دقة الاستشهاد" : "Citations"}
+                  <span style={{ color: "var(--text-hi)" }}>
+                    {locale === "ar" ? "مُفعّل" : "Recording"}
                   </span>
-                  <span style={{ color: "var(--status-steady)" }}>100%</span>
                 </div>
               </div>
             </div>
@@ -812,14 +972,11 @@ export default function Home() {
             style={{ borderTop: "1px solid var(--border-soft)", color: "var(--text-lo)" }}
           >
             <span>
-              © 2024 ASTROLABE · {locale === "ar" ? "بيانات تركيبية فقط" : "Synthetic data only"} ·{" "}
-              {locale === "ar" ? "نموذج أولي" : "Prototype build"}
+              © {new Date().getFullYear()} ASTROLABE ·{" "}
+              {locale === "ar" ? "بيانات تركيبية فقط" : "Synthetic data only"} ·{" "}
+              {locale === "ar" ? "نسخة توضيحية" : "Demonstration build"}
             </span>
             <span className="flex items-center gap-3">
-              <span>v{APP_VERSION}</span>
-              <span>·</span>
-              <span>{locale === "ar" ? "آخر تحديث" : "Last refreshed"}: 2s</span>
-              <span>·</span>
               <span className="inline-flex items-center gap-1">
                 <kbd
                   className="px-1 py-0.5 rounded font-mono"
@@ -868,6 +1025,8 @@ export default function Home() {
               useAppStore.getState().setGlobalSearchOpen(true);
               setCommandPalette(false);
             }}
+            roles={visibleRoles.map((r) => r.id)}
+            showScenarios={showDemoPickers}
           />
         )}
       </AnimatePresence>
@@ -977,6 +1136,26 @@ export default function Home() {
             </button>
           </div>
 
+          {/* The way out — a phone user should not have to hunt for it. */}
+          <div className="px-4 mt-3">
+            <button
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                void signOutNow();
+              }}
+              className="ast-focus inline-flex h-11 w-full items-center gap-2 rounded-[10px] px-3 text-[13px] font-medium"
+              style={{
+                background: "transparent",
+                border: "1px solid var(--border)",
+                color: "var(--text-mid)",
+              }}
+            >
+              <LogOut className="h-4 w-4" strokeWidth={1.75} />
+              {locale === "ar" ? "تسجيل الخروج" : "Sign out"}
+            </button>
+          </div>
+
           <div className="px-4">
             <p
               className="mb-2 text-[10px] uppercase tracking-[0.16em]"
@@ -985,7 +1164,7 @@ export default function Home() {
               {locale === "ar" ? "الوضع" : "Console"}
             </p>
             <div className="grid grid-cols-2 gap-2">
-              {ROLES.map((r) => {
+              {visibleRoles.map((r) => {
                 const Icon = r.Icon;
                 const isActive = role === r.id;
                 return (
@@ -1203,6 +1382,8 @@ function CommandPalette({
   onLocale,
   onPolicySearch,
   onGlobalSearch,
+  roles,
+  showScenarios,
 }: {
   onClose: () => void;
   onNavigate: (v: View) => void;
@@ -1211,6 +1392,10 @@ function CommandPalette({
   onLocale: () => void;
   onPolicySearch: () => void;
   onGlobalSearch: () => void;
+  /** The console roles this deployment offers. */
+  roles: Role[];
+  /** Whether the synthetic scenarios exist on this deployment. */
+  showScenarios: boolean;
 }) {
   const [query, setQuery] = useState("");
   const locale = useAppStore((s) => s.locale);
@@ -1297,7 +1482,7 @@ function CommandPalette({
           hint: "Intake queue + payload",
           run: () => onRole("service_owner"),
         },
-      ],
+      ].filter((a) => roles.includes(a.id as Role)),
     },
     {
       group: locale === "ar" ? "بحث" : "Search",
@@ -1318,7 +1503,7 @@ function CommandPalette({
     },
     {
       group: locale === "ar" ? "السيناريو" : "Scenario",
-      actions: EMPLOYEES.map((e) => ({
+      actions: DEMO_PERSONAS.map((e) => ({
         id: e.id,
         label: `${e.id} · ${e.name}`,
         hint: e.journey,
@@ -1341,11 +1526,14 @@ function CommandPalette({
   const filtered = items
     .map((g) => ({
       ...g,
-      actions: g.actions.filter(
-        (a) =>
+      actions: g.actions
+        .filter((a) =>
           a.label.toLowerCase().includes(query.toLowerCase()) ||
           a.hint.toLowerCase().includes(query.toLowerCase()),
-      ),
+        )
+        .filter((a) =>
+          g.group === (locale === "ar" ? "السيناريو" : "Scenario") ? showScenarios : true,
+        ),
     }))
     .filter((g) => g.actions.length > 0);
 

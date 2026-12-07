@@ -4,8 +4,6 @@ import {
   useRef,
   useMemo,
   useLayoutEffect,
-  useState,
-  useEffect,
   Component,
   type ReactNode,
 } from "react";
@@ -24,6 +22,7 @@ import {
   ORBIT_RADIUS,
   BAND_RADIUS,
 } from "./fit";
+import { useCanvasDpr } from "./quality";
 
 /* ============================================================
    ASTROLABE 3D INSTRUMENT
@@ -52,22 +51,10 @@ interface AstrolabeProps {
 /* ------------------------------------------------------------
    RENDER QUALITY
 
-   A 3x phone screen shades nine times the fragments of a 1x one, and the
-   instrument is animation, not a still: the extra pixels buy little and cost
-   the frame budget. Cap the pixel ratio on coarse pointers and let R3F drop
-   resolution further if frames run long. Desktops keep the full 2x cap.
+   The pixel-ratio policy lives in ./quality so every instrument in this
+   layer (the astrolabe, the journey orbit, the compass rose) spends the
+   same frame budget on the same hardware.
    ------------------------------------------------------------ */
-function useCanvasDpr(): [number, number] {
-  const [dpr, setDpr] = useState<[number, number]>([1, 2]);
-  useEffect(() => {
-    const coarse = window.matchMedia("(pointer: coarse)");
-    const apply = () => setDpr(coarse.matches ? [1, 1.5] : [1, 2]);
-    apply();
-    coarse.addEventListener("change", apply);
-    return () => coarse.removeEventListener("change", apply);
-  }, []);
-  return dpr;
-}
 
 function FitCamera({ radius }: { radius: number }) {
   const camera = useThree((s) => s.camera);

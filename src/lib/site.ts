@@ -38,7 +38,7 @@ export const SITE_FAQ: { question: string; answer: string }[] = [
   {
     question: "Does ASTROLABE score or rank employees?",
     answer:
-      "No. It scores the process, not the person. A band — Steady, Watch, Friction or Blocked — is computed from journey events against 42 versioned friction signals, and it describes how far a step has run past its own target. The payload carries an explicit statement that the data is never used for performance or disciplinary purposes, and a serialisation guard refuses any response body that adds a performance or manager-attribution field.",
+      "No. It scores the process, not the person. A band — Steady, Watch, Friction or Blocked — is computed from journey events against 42 friction signals, and it describes how far a step has run past its own target. The payload carries an explicit statement that the data is never used for performance or disciplinary purposes, and a serialisation guard refuses any response body that adds a performance or manager-attribution field.",
   },
   {
     question: "Is the employee's sentiment feedback required?",

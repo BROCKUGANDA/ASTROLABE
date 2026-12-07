@@ -4,12 +4,35 @@
  */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { ensureSession, type ConsoleRole } from "../session-client";
+import {
+  ensureSession,
+  signOut as endSession,
+  type ConsoleRole,
+} from "../session-client";
 
 export type Role = "employee" | "hrbp" | "manager" | "judge" | "admin" | "service_owner";
 export type View = "today" | "journey" | "ask" | "requests" | "me" | "help" | "profile";
 export type Locale = "en" | "ar";
 export type DegradedLevel = "L0" | "L1" | "L2" | "L3" | "L4";
+
+/**
+ * The session this browser holds.
+ *
+ * It is server state, not a preference: it is never persisted to local
+ * storage, because a remembered session is a session the server never
+ * agreed to. The browser may remember which view it liked; it may not
+ * remember that it was signed in.
+ */
+export interface ActiveSession {
+  id: string;
+  role: string;
+  name: string;
+  scope: string[] | string;
+  expiresAt: string;
+  reauthAt?: string;
+}
+
+export type SessionStatus = "unknown" | "active" | "expired" | "signed-out";
 
 export interface AppState {
   // Identity
@@ -17,6 +40,10 @@ export interface AppState {
   currentEmployeeId: string; // for employee view + judge scenario switcher
   locale: Locale;
   view: View;
+
+  // Session — server state, never persisted
+  session: ActiveSession | null;
+  sessionStatus: SessionStatus;
   hrbpView: "queue" | "employee" | "stalls" | "mobility";
   managerView: "cohort" | "my_steps" | "compare";
   judgeView: "scenarios" | "trace" | "degraded" | "backtest";
@@ -64,6 +91,12 @@ export interface AppState {
   setEmployee: (id: string) => void;
   setLocale: (l: Locale) => void;
   setView: (v: View) => void;
+  /** Record the session the server issued. */
+  setSession: (session: ActiveSession | null) => void;
+  /** Mark the session as expired (the server said so, or the clock said so). */
+  markSessionExpired: () => void;
+  /** End the session — this device, or every device this identity holds. */
+  signOut: (scope?: "this-device" | "all") => Promise<void>;
   setHrbpView: (v: AppState["hrbpView"]) => void;
   setManagerView: (v: AppState["managerView"]) => void;
   setJudgeView: (v: AppState["judgeView"]) => void;
@@ -88,6 +121,8 @@ export const useAppStore = create<AppState>()(
       currentEmployeeId: "E-1042",
       locale: "en",
       view: "today",
+      session: null,
+      sessionStatus: "unknown",
       hrbpView: "queue",
       managerView: "cohort",
       judgeView: "scenarios",
@@ -113,6 +148,20 @@ export const useAppStore = create<AppState>()(
       },
       setLocale: (l) => set({ locale: l }),
       setView: (v) => set({ view: v }),
+      setSession: (session) =>
+        set({
+          session,
+          sessionStatus: session ? "active" : "signed-out",
+        }),
+      markSessionExpired: () =>
+        set((s) => ({
+          session: s.session ? { ...s.session } : null,
+          sessionStatus: "expired",
+        })),
+      signOut: async (scope = "this-device") => {
+        await endSession(scope);
+        set({ session: null, sessionStatus: "signed-out" });
+      },
       setHrbpView: (v) => set({ hrbpView: v }),
       setManagerView: (v) => set({ managerView: v }),
       setJudgeView: (v) => set({ judgeView: v }),

@@ -10,7 +10,7 @@ import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { guard } from "@/lib/privacy/guard";
 import { appendAudit } from "@/lib/privacy/audit";
-import { listConnectors, runConnectorSync } from "@/lib/connectors/framework";
+import { listConnectors, runConnectorSync, capabilityCatalogue } from "@/lib/connectors/framework";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +24,12 @@ export async function GET(req: NextRequest) {
     subject: auth.session.sub,
     lawfulBasis: "legitimate_interests",
   });
-  return success({ connectors: listConnectors() });
+  return success({
+    connectors: listConnectors(),
+    // What the platform can do, and which connection offers it — the gap
+    // between the two is the deployment's integration debt, made visible.
+    capabilities: capabilityCatalogue(),
+  });
 }
 
 export async function POST(req: NextRequest) {

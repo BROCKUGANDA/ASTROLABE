@@ -15,6 +15,13 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import { classifyClient, isCredentialPath, isMutating, sameOriginViolation } from "@/lib/antibot";
+import {
+  RATE_LIMITS,
+  buildIdentifier,
+  formatRetrySeconds,
+  getClientIp,
+  rateLimit,
+} from "@/lib/rate-limit";
 
 /**
  * Content Security Policy.
@@ -106,6 +113,41 @@ export function proxy(request: NextRequest): NextResponse {
   // is the part that works even when someone links straight to a response.
   if (path.startsWith("/api/")) {
     response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive, noimageindex");
+
+    // Whole-surface ceiling (PRD §19): 300 calls / minute per edge-derived IP.
+    // Route-specific limits still apply inside the handlers; this is the floor
+    // that also covers every route added later. It is keyed on the same
+    // un-spoofable client identity as the route limits, never a client header.
+    const rl = rateLimit(
+      buildIdentifier("general", getClientIp(request)),
+      RATE_LIMITS.general.limit,
+      RATE_LIMITS.general.windowMs,
+    );
+    response.headers.set("X-RateLimit-Remaining", String(rl.remaining));
+    response.headers.set("X-RateLimit-Reset", String(Math.ceil(rl.resetAt / 1000)));
+    response.headers.set("X-RateLimit-Limit", String(RATE_LIMITS.general.limit));
+    if (!rl.success) {
+      const retrySec = formatRetrySeconds(rl.resetAt);
+      const limited = NextResponse.json(
+        {
+          ok: false,
+          data: null,
+          meta: { requestId },
+          error: {
+            code: "E_RATE_LIMIT",
+            message: "Too many API calls. Please slow down.",
+            hint: `Try again in ${retrySec} seconds`,
+            retryable: true,
+          },
+        },
+        { status: 429 },
+      );
+      // A refusal is still an API response: keep the security headers.
+      for (const [name, value] of response.headers) limited.headers.set(name, value);
+      limited.headers.set("Retry-After", String(retrySec));
+      limited.headers.set("X-RateLimit-Remaining", "0");
+      return limited;
+    }
   }
 
   if (isProd) {

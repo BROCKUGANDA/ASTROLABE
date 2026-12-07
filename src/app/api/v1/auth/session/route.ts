@@ -1,6 +1,8 @@
 /**
  * /api/v1/auth/session
- *   POST — sign out: clear the cookie and revoke every session issued until now.
+ *   POST — sign out: clear the cookie, and (by default) revoke every session
+ *          this identity holds. `{"scope":"this-device"}` ends only this
+ *          browser's session.
  *   GET  — who the current session is, and what scope it carries.
  *   PUT  — re-authenticate, which consent changes and data exports require.
  *
@@ -19,7 +21,20 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   const session = await readSession(req);
-  const response = success({ signedOut: true });
+
+  // The scope of the sign-out. "all" is the default because it is the safe
+  // one: a person who signs out of a shared machine means it. "this-device"
+  // is the explicit, narrower choice, and it is offered as such in the
+  // session panel rather than guessed at.
+  let scope: "this-device" | "all" = "all";
+  try {
+    const body = (await req.json()) as { scope?: string };
+    if (body?.scope === "this-device" || body?.scope === "all") scope = body.scope;
+  } catch {
+    // No body, or not JSON: the default stands.
+  }
+
+  const response = success({ signedOut: true, scope });
   response.cookies.set(SESSION_COOKIE, "", {
     httpOnly: true,
     sameSite: "lax",
@@ -27,13 +42,14 @@ export async function POST(req: NextRequest) {
     maxAge: 0,
   });
   if (session) {
-    revokeSessionsFor(session.sub);
+    if (scope === "all") revokeSessionsFor(session.sub);
     appendAudit({
       actor: session.sub,
       actorRole: session.role,
-      action: "auth.sign_out",
+      action: scope === "all" ? "auth.sign_out" : "auth.sign_out.this_device",
       subject: session.sub,
       lawfulBasis: "contract_necessary",
+      purpose: scope === "all" ? "revoked_all_sessions" : "revoked_this_session",
     });
   }
   return response;

@@ -24,6 +24,7 @@ import { clearSignInFailures, recordSignInFailure, signInLockState } from "@/lib
 import { appendAudit } from "@/lib/privacy/audit";
 import { logger } from "@/lib/logger";
 import { rateLimit, getClientIp } from "@/lib/rate-limit";
+import { config } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +83,18 @@ export async function POST(req: NextRequest) {
   if (principals.length !== 1) {
     logger.warn("auth failure", { reason: "ambiguous_principal", ip });
     return error("E_VALIDATION", "Name exactly one principal to sign in as.", 400, {
+      retryable: false,
+    });
+  }
+
+  // The synthetic principals are a demo affordance. A deployment that carries
+  // real people turns the demo off, and this route then refuses the synthetic
+  // pack entirely — the only path left is the operator's own admin token or
+  // the federation route. Fail closed, not "best effort".
+  if (!body.adminToken && !config.demoMode) {
+    logger.warn("auth failure", { reason: "demo_disabled", ip });
+    return error("E_FORBIDDEN", "Synthetic sign-in is disabled on this deployment.", 403, {
+      hint: "Sign in with your organisation's identity provider.",
       retryable: false,
     });
   }

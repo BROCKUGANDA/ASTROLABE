@@ -29,7 +29,11 @@ afterEach(() => {
 describe("write-endpoint rate limits", () => {
   test("request creation is capped per session, not per body field", async () => {
     const { POST } = await import("../../src/app/api/v1/requests/route");
-    const cookie = await cookieFor(employee("E-1042"));
+    // A subject unique to this file: the bucket map is process-wide, so the
+    // test must not spend a real employee's budget for other test files.
+    const cookie = await cookieFor(
+      newSession({ sub: "RL-TEST-REQ", role: "employee", name: "Limiter test", scope: ["RL-TEST-REQ"] }),
+    );
     let last = 0;
     // An invalid type never mutates state, but the limiter runs before the
     // type check, so it still proves the budget is consumed.
@@ -45,11 +49,11 @@ describe("write-endpoint rate limits", () => {
 
   test("pulse submissions are capped and answer with Retry-After", async () => {
     const { POST } = await import("../../src/app/api/v1/pulse/route");
-    const cookie = await cookieFor(employee("E-1043"));
+    const cookie = await cookieFor(employee("E-1047"));
     let last: Response | null = null;
     for (let i = 0; i < RATE_LIMITS.pulse.limit + 1; i++) {
       const res = await POST(
-        post("/api/v1/pulse", { employeeId: "E-1043", score: 3, consentId: "c" }, cookie),
+        post("/api/v1/pulse", { employeeId: "E-1047", score: 3, consentId: "c" }, cookie),
       );
       last = res;
       if (i < RATE_LIMITS.pulse.limit) expect(res.status).toBe(422);
@@ -61,14 +65,14 @@ describe("write-endpoint rate limits", () => {
 
   test("consent changes are capped per employee", async () => {
     const { POST } = await import("../../src/app/api/v1/consent/route");
-    const cookie = await cookieFor(employee("E-1044"));
+    const cookie = await cookieFor(employee("E-1046"));
     const before = consentRecords.length;
     try {
       for (let i = 0; i < RATE_LIMITS.consent.limit; i++) {
         const res = await POST(
           post(
             "/api/v1/consent",
-            { employeeId: "E-1044", purpose: "pulse_capture", granted: true, version: "v1" },
+            { employeeId: "E-1046", purpose: "pulse_capture", granted: true, version: "v1" },
             cookie,
           ),
         );
@@ -77,7 +81,7 @@ describe("write-endpoint rate limits", () => {
       const blocked = await POST(
         post(
           "/api/v1/consent",
-          { employeeId: "E-1044", purpose: "pulse_capture", granted: true, version: "v1" },
+          { employeeId: "E-1046", purpose: "pulse_capture", granted: true, version: "v1" },
           cookie,
         ),
       );
@@ -85,5 +89,38 @@ describe("write-endpoint rate limits", () => {
     } finally {
       while (consentRecords.length > before) consentRecords.pop();
     }
+  });
+
+  test("escalations are capped per session", async () => {
+    const { POST } = await import("../../src/app/api/v1/escalations/route");
+    const hrbp = newSession({
+      sub: "HRBP-2",
+      role: "hrbp",
+      name: "Second HRBP",
+      scope: ["E-1043"],
+    });
+    const cookie = await cookieFor(hrbp);
+    let last = 0;
+    for (let i = 0; i < RATE_LIMITS.escalations.limit + 1; i++) {
+      const res = await POST(post("/api/v1/escalations", {}, cookie));
+      last = res.status;
+      if (i < RATE_LIMITS.escalations.limit) expect(res.status).toBe(422);
+    }
+    expect(last).toBe(429);
+  });
+
+  test("the whole API surface has a general per-IP ceiling", async () => {
+    // The edge gate lives in `src/proxy.ts` (Next 16 renamed the middleware
+    // convention); the ceiling is enforced there, once, for every API route.
+    const { proxy } = await import("../../src/proxy");
+    let last: Response | null = null;
+    for (let i = 0; i < RATE_LIMITS.general.limit + 1; i++) {
+      last = proxy(
+        new NextRequest(`${BASE}/api/healthz`, { headers: { "x-real-ip": "203.0.113.9" } }),
+      );
+    }
+    expect(last?.status).toBe(429);
+    expect(last?.headers.get("Retry-After")).toBeTruthy();
+    expect(last?.headers.get("Content-Security-Policy")).toBeTruthy();
   });
 });

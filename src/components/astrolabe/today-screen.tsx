@@ -603,9 +603,9 @@ function NextBestStepCard({
       </div>
 
       <p
-        className="text-[11px] mt-4 font-mono tabular"
+        className="text-[11px] mt-4"
         style={{ color: "var(--text-lo)" }}
-        aria-label="engine version"
+        aria-label="journey type"
       >
         {emp.journeyType === "onboarding"
           ? locale === "ar"
@@ -614,8 +614,6 @@ function NextBestStepCard({
           : locale === "ar"
             ? "رحلة تنقل"
             : "Mobility"}
-        {" · "}
-        {data.engineVersion}
       </p>
     </motion.section>
   );
@@ -1594,14 +1592,6 @@ export function TodayScreen() {
               onSubmit={handleSubmitPulse}
               locale={locale}
             />
-
-            {/* Version footer */}
-            <p
-              className="text-[11px] font-mono tabular text-center pt-2 pb-4"
-              style={{ color: "var(--text-lo)" }}
-            >
-              {data.engineVersion} · {data.mapVersion} · {data.corpusVersion}
-            </p>
           </>
         ) : null}
       </div>

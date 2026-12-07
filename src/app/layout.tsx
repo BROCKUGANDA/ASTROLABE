@@ -147,7 +147,7 @@ function jsonLd() {
         offers: { "@type": "Offer", price: "0", priceCurrency: "AED" },
         featureList: [
           "deterministic journey engine over an append-only event log",
-          "42 versioned friction signals in seven families",
+          "42 friction signals in seven families",
           "as-of replay with no future-data leakage",
           "cited bilingual policy answers with abstain-and-handoff",
           "consent-gated pulse analytics",

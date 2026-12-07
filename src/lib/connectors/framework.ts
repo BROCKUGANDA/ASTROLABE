@@ -1,5 +1,5 @@
 /**
- * ASTROLABE — Connector framework (flagship directive §9).
+ * ASTROLABE — Connector framework (flagship directive §3, §9).
  *
  * Live integrations (HRIS, identity, ITSM, learning, facilities) plug in
  * HERE, never by reaching into the engine. A connector is a small, pure-
@@ -10,17 +10,18 @@
  *
  * What is implemented and what is simulated, stated plainly:
  *
- *  - IMPLEMENTED + TESTED: the framework itself (registry, health state,
- *    webhook receiver with HMAC-SHA256 signature verification and a
- *    replay window, dry-run mode, mapping contract), plus two reference
- *    connectors — `simulated-hris` and `simulated-itsm` — which run
- *    offline against the synthetic pack so the whole path is exercisable
- *    in CI and on stage.
+ *  - IMPLEMENTED + TESTED: the framework itself (registry, manifest and
+ *    lifecycle, capability discovery, health state, configuration validation,
+ *    webhook receiver with HMAC-SHA256 signature verification and a replay
+ *    window, dry-run mode, mapping contract, timeouts/retries/rate limits,
+ *    cursors and watermarks), plus two reference connectors —
+ *    `simulated-hris` and `simulated-itsm` — which run offline against the
+ *    synthetic pack so the whole path is exercisable in CI and on stage.
  *  - NOT BUILT (and not claimed): live credentials, real API clients for
- *    Workday/SuccessFactors/ServiceNow, scheduled sync, and a queue with
- *    retry/backoff. Those slot into `SyncConnector.fetchEvents` behind a
- *    network client; the ingestion path, dedupe, dead-lettering and
- *    replay already exist and are shared with the webhook path.
+ *    any named vendor, scheduled sync workers, and a durable outbox. Those
+ *    slot into `SyncConnector.fetchEvents` behind a network client; the
+ *    ingestion path, dedupe, dead-lettering and replay already exist and are
+ *    shared with the webhook path.
  *
  * Security posture:
  *  - Webhooks are verified with HMAC-SHA256 over the RAW request body using
@@ -29,8 +30,9 @@
  *    replay window, or with a missing/invalid signature, are rejected
  *    before the body is parsed.
  *  - Secrets are never logged, never returned by any API, and never sent
- *    to the browser. A missing secret means the connector is disabled,
- *    never "open".
+ *    to the browser. A connector holds a *reference* to a secret — the name
+ *    of an environment variable — and never the value. A missing secret
+ *    means the connector is disabled, never "open".
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -38,23 +40,147 @@ import { ingestEvents, type IngestReport } from "@/lib/events/store";
 import { enqueueJob, registerJobHandler, type EnqueueResult } from "@/lib/execution/queue";
 import type { JourneyEvent } from "@/lib/data/pack";
 import { employees, serviceRequests } from "@/lib/data/pack";
+import type { Classification } from "@/lib/integrations/contracts";
+import type { ConnectorMapping } from "@/lib/integrations/mapping";
 
-export type ConnectorKind = "hris" | "identity" | "itsm" | "learning" | "facilities";
+export type ConnectorKind =
+  | "hris"
+  | "identity"
+  | "itsm"
+  | "hsm"
+  | "lms"
+  | "document_repository"
+  | "calendar"
+  | "email"
+  | "analytics"
+  | "custom";
+
+export type ConnectorMode = "simulated" | "live";
+
+/**
+ * The lifecycle of a connection.
+ *
+ * `suspended` is reversible — an operator paused it during an upstream
+ * incident. `revoked` is not: a revoked credential must not come back to
+ * life because somebody re-enabled a toggle, so resuming a revoked
+ * connector requires registering a new version of it.
+ */
+export type ConnectorState = "active" | "suspended" | "revoked";
+
+export type AuthScheme =
+  | "hmac_webhook"
+  | "oauth2_client_credentials"
+  | "api_key"
+  | "session_federated"
+  | "none";
+
+/** How a failure is classified, and therefore what happens next. */
+export type ConnectorErrorClass =
+  | "authentication"
+  | "permission"
+  | "rate_limited"
+  | "timeout"
+  | "schema_violation"
+  | "conflict"
+  | "upstream_unavailable"
+  | "unknown";
+
+export interface ConnectorCapability {
+  /** A dotted capability name, e.g. `employee.read`. */
+  id: string;
+  description: string;
+  /** Whether the connector can read this. */
+  read: boolean;
+  /** Whether the connector can write this. */
+  write: boolean;
+  /** The canonical contract or ASTROLABE operation it serves. */
+  operations: string[];
+}
+
+export interface ConnectorConfigField {
+  field: string;
+  type: "string" | "number" | "boolean";
+  required: boolean;
+  description: string;
+}
+
+export interface ConnectorLimits {
+  /** How long a single call may take before it is abandoned. */
+  timeoutMs: number;
+  /** How many times a failed call is retried. */
+  maxRetries: number;
+  /** Calls per minute allowed against this connector. */
+  rateLimitPerMinute: number;
+  /** The base of the exponential backoff between retries. */
+  backoffBaseMs: number;
+}
+
+export interface ConnectorSyncSettings {
+  /** Webhook-first where the source allows it, reconciliation as the floor. */
+  mode: "webhook_first" | "scheduled" | "manual";
+  /** Minutes between reconciliation runs. */
+  intervalMinutes: number;
+  /** Where the incremental cursor lives in the upstream payload, if any. */
+  cursorPath: string | null;
+  /** The last cursor value the connector has consumed. */
+  cursor: string | null;
+  /** The watermark: the newest upstream timestamp admitted. */
+  watermark: string | null;
+}
+
+export interface ConnectorManifest {
+  id: string;
+  kind: ConnectorKind;
+  name: string;
+  version: string;
+  mode: ConnectorMode;
+  state: ConnectorState;
+  description: string;
+  auth: {
+    scheme: AuthScheme;
+    /** The NAME of the environment variable holding the secret, never its value. */
+    secretEnv: string | null;
+    /** The header the upstream expects the credential in, for API-key schemes. */
+    headerName: string | null;
+  };
+  capabilities: ConnectorCapability[];
+  config: Record<string, string | number | boolean>;
+  configSchema: ConnectorConfigField[];
+  limits: ConnectorLimits;
+  sync: ConnectorSyncSettings;
+  /** The mapping from the upstream payload to the canonical contract. */
+  mapping: ConnectorMapping | null;
+  /** The strictest classification of anything this connector carries. */
+  classification: Classification;
+}
 
 export interface ConnectorStatus {
   id: string;
   kind: ConnectorKind;
   name: string;
-  /** "simulated" — offline reference adapter; "live" reserved for a real deployment. */
-  mode: "simulated" | "live";
+  version: string;
+  mode: ConnectorMode;
+  state: ConnectorState;
   enabled: boolean;
-  /** Name of the env var holding the shared webhook secret; its presence gates the connector. */
+  description: string;
+  authScheme: AuthScheme;
+  /** The environment variable that holds the secret — a reference, not a value. */
   secretEnv: string | null;
   secretConfigured: boolean;
+  capabilities: ConnectorCapability[];
+  limits: ConnectorLimits;
+  sync: ConnectorSyncSettings;
+  classification: Classification;
   lastSyncAt: string | null;
+  lastAttemptAt: string | null;
   lastError: string | null;
+  lastErrorClass: ConnectorErrorClass | null;
   ingested: number;
   deadLettered: number;
+  failures: number;
+  processed: number;
+  /** How stale the connector's picture is, in seconds. */
+  freshnessSeconds: number | null;
 }
 
 export interface SyncResult {
@@ -63,13 +189,14 @@ export interface SyncResult {
   pulled: number;
   report: IngestReport | null;
   skippedReason?: string;
+  errorClass?: ConnectorErrorClass;
 }
 
 export interface SyncConnector {
   readonly id: string;
   readonly kind: ConnectorKind;
   readonly name: string;
-  readonly mode: "simulated" | "live";
+  readonly mode: ConnectorMode;
   readonly secretEnv: string | null;
   /** Pull new events from the source and return them in pack-event shape. */
   fetchEvents(): Promise<JourneyEvent[]>;
@@ -80,40 +207,301 @@ export interface SyncConnector {
    ──────────────────────────────────────────── */
 
 const connectors = new Map<string, SyncConnector>();
+const manifests = new Map<string, ConnectorManifest>();
 const health = new Map<
   string,
-  { lastSyncAt: string | null; lastError: string | null; ingested: number; deadLettered: number }
+  {
+    lastSyncAt: string | null;
+    lastAttemptAt: string | null;
+    lastError: string | null;
+    lastErrorClass: ConnectorErrorClass | null;
+    ingested: number;
+    deadLettered: number;
+    failures: number;
+    processed: number;
+  }
 >();
+
+const DEFAULT_LIMITS: ConnectorLimits = {
+  timeoutMs: 10_000,
+  maxRetries: 3,
+  rateLimitPerMinute: 120,
+  backoffBaseMs: 500,
+};
 
 function healthOf(id: string) {
   let h = health.get(id);
   if (!h) {
-    h = { lastSyncAt: null, lastError: null, ingested: 0, deadLettered: 0 };
+    h = {
+      lastSyncAt: null,
+      lastAttemptAt: null,
+      lastError: null,
+      lastErrorClass: null,
+      ingested: 0,
+      deadLettered: 0,
+      failures: 0,
+      processed: 0,
+    };
     health.set(id, h);
   }
   return h;
 }
 
-export function registerConnector(connector: SyncConnector): void {
+/**
+ * Register a connector and its manifest.
+ *
+ * The manifest is optional so a minimal adapter can be registered in one
+ * line; everything it omits gets a default that is safe rather than
+ * convenient (no secret reference, no capabilities, no sync).
+ */
+export function registerConnector(
+  connector: SyncConnector,
+  manifest?: Partial<ConnectorManifest>,
+): void {
   connectors.set(connector.id, connector);
   healthOf(connector.id);
+  const existing = manifests.get(connector.id);
+  manifests.set(connector.id, {
+    id: connector.id,
+    kind: connector.kind,
+    name: connector.name,
+    version: manifest?.version ?? existing?.version ?? "0.0.0",
+    mode: connector.mode,
+    state: manifest?.state ?? existing?.state ?? "active",
+    description: manifest?.description ?? existing?.description ?? "",
+    auth: {
+      scheme: manifest?.auth?.scheme ?? existing?.auth.scheme ?? "none",
+      secretEnv:
+        manifest?.auth?.secretEnv ?? existing?.auth.secretEnv ?? connector.secretEnv ?? null,
+      headerName: manifest?.auth?.headerName ?? existing?.auth.headerName ?? null,
+    },
+    capabilities: manifest?.capabilities ?? existing?.capabilities ?? [],
+    config: manifest?.config ?? existing?.config ?? {},
+    configSchema: manifest?.configSchema ?? existing?.configSchema ?? [],
+    limits: { ...DEFAULT_LIMITS, ...(manifest?.limits ?? existing?.limits ?? {}) },
+    sync: {
+      mode: manifest?.sync?.mode ?? existing?.sync.mode ?? "manual",
+      intervalMinutes: manifest?.sync?.intervalMinutes ?? existing?.sync.intervalMinutes ?? 60,
+      cursorPath: manifest?.sync?.cursorPath ?? existing?.sync.cursorPath ?? null,
+      cursor: manifest?.sync?.cursor ?? existing?.sync.cursor ?? null,
+      watermark: manifest?.sync?.watermark ?? existing?.sync.watermark ?? null,
+    },
+    mapping: manifest?.mapping ?? existing?.mapping ?? null,
+    classification: manifest?.classification ?? existing?.classification ?? "internal",
+  });
 }
+
+/* ────────────────────────────────────────────
+   Lifecycle
+   ──────────────────────────────────────────── */
+
+export function connectorManifest(id: string): ConnectorManifest | null {
+  return manifests.get(id) ?? null;
+}
+
+export function listManifests(): ConnectorManifest[] {
+  return [...manifests.values()];
+}
+
+export type LifecycleOutcome =
+  | { ok: true; manifest: ConnectorManifest }
+  | { ok: false; reason: string };
+
+/**
+ * Move a connector through its lifecycle.
+ *
+ * Revocation is terminal on purpose: a revoked credential is a fact about the
+ * past, and the way to get a working connection again is to register a new
+ * version of the connector, not to flip a switch.
+ */
+export function setConnectorState(id: string, state: ConnectorState): LifecycleOutcome {
+  const manifest = manifests.get(id);
+  if (!manifest) return { ok: false, reason: `connector_not_found: ${id}` };
+  if (manifest.state === "revoked" && state !== "revoked") {
+    return {
+      ok: false,
+      reason:
+        "this connector is revoked; register a new version rather than reviving the old credential",
+    };
+  }
+  manifest.state = state;
+  return { ok: true, manifest };
+}
+
+export function suspendConnector(id: string): LifecycleOutcome {
+  return setConnectorState(id, "suspended");
+}
+
+export function resumeConnector(id: string): LifecycleOutcome {
+  return setConnectorState(id, "active");
+}
+
+export function revokeConnector(id: string): LifecycleOutcome {
+  return setConnectorState(id, "revoked");
+}
+
+export interface ConfigIssue {
+  field: string;
+  detail: string;
+}
+
+/**
+ * Validate a connector's configuration against its schema.
+ *
+ * A configuration that fails validation is not stored: a half-configured
+ * connector that looks enabled is the kind of thing that fails at 3am.
+ */
+export function validateConnectorConfig(
+  id: string,
+  config: Record<string, unknown>,
+): { ok: boolean; issues: ConfigIssue[] } {
+  const manifest = manifests.get(id);
+  const issues: ConfigIssue[] = [];
+  if (!manifest) {
+    return { ok: false, issues: [{ field: "connector", detail: `unknown connector ${id}` }] };
+  }
+  for (const spec of manifest.configSchema) {
+    const value = config[spec.field];
+    const missing = value === undefined || value === null || value === "";
+    if (missing) {
+      if (spec.required) {
+        issues.push({ field: spec.field, detail: `required (${spec.description})` });
+      }
+      continue;
+    }
+    const actual = typeof value;
+    if (actual !== spec.type) {
+      issues.push({
+        field: spec.field,
+        detail: `expected ${spec.type}, received ${actual}`,
+      });
+    }
+  }
+  for (const key of Object.keys(config)) {
+    if (!manifest.configSchema.some((s) => s.field === key)) {
+      issues.push({ field: key, detail: "not part of this connector's configuration" });
+    }
+  }
+  return { ok: issues.length === 0, issues };
+}
+
+export function updateConnectorConfig(
+  id: string,
+  config: Record<string, string | number | boolean>,
+): { ok: boolean; issues: ConfigIssue[]; manifest: ConnectorManifest | null } {
+  const validation = validateConnectorConfig(id, config);
+  if (!validation.ok) return { ok: false, issues: validation.issues, manifest: null };
+  const manifest = manifests.get(id);
+  if (!manifest) return { ok: false, issues: validation.issues, manifest: null };
+  manifest.config = { ...manifest.config, ...config };
+  return { ok: true, issues: [], manifest };
+}
+
+/**
+ * Capability discovery: what each connector can actually do, and what the
+ * platform offers in total. A capability nobody offers is still listed — it
+ * is how a deployment sees the gap between what it needs and what it has.
+ */
+export interface CapabilityCatalogueEntry {
+  id: string;
+  description: string;
+  offeredBy: { connectorId: string; read: boolean; write: boolean }[];
+}
+
+export function capabilityCatalogue(): CapabilityCatalogueEntry[] {
+  const entries = new Map<string, CapabilityCatalogueEntry>();
+  for (const manifest of manifests.values()) {
+    for (const capability of manifest.capabilities) {
+      const entry = entries.get(capability.id) ?? {
+        id: capability.id,
+        description: capability.description,
+        offeredBy: [],
+      };
+      entry.offeredBy.push({
+        connectorId: manifest.id,
+        read: capability.read,
+        write: capability.write,
+      });
+      entries.set(capability.id, entry);
+    }
+  }
+  return [...entries.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/* ────────────────────────────────────────────
+   Error classification
+   ──────────────────────────────────────────── */
+
+const ERROR_CLASSES: { pattern: RegExp; cls: ConnectorErrorClass }[] = [
+  { pattern: /\b(401|403)\b|unauthor|forbidden|invalid credential|token expired/i, cls: "authentication" },
+  { pattern: /\b(429)\b|rate.?limit|too many requests/i, cls: "rate_limited" },
+  { pattern: /timed? ?out|timeout|aborted/i, cls: "timeout" },
+  { pattern: /schema|validation|malformed|unexpected field|missing field/i, cls: "schema_violation" },
+  { pattern: /conflict|idempotenc/i, cls: "conflict" },
+  { pattern: /\b(5\d\d)\b|unavailable|connection refused|dns/i, cls: "upstream_unavailable" },
+];
+
+/**
+ * Classify a failure so the right thing happens next: a schema violation is
+ * a human's problem, a rate limit is a wait, an authentication failure is a
+ * credential's problem.
+ */
+export function classifyError(error: unknown): ConnectorErrorClass {
+  const message = error instanceof Error ? error.message : String(error);
+  for (const { pattern, cls } of ERROR_CLASSES) {
+    if (pattern.test(message)) return cls;
+  }
+  return "unknown";
+}
+
+/* ────────────────────────────────────────────
+   Status
+   ──────────────────────────────────────────── */
 
 export function listConnectors(): ConnectorStatus[] {
   return [...connectors.values()].map((c) => {
     const h = healthOf(c.id);
+    const manifest = manifests.get(c.id);
+    const secretConfigured =
+      manifest?.auth.secretEnv === null ||
+      manifest?.auth.secretEnv === undefined
+        ? true
+        : Boolean(process.env[manifest.auth.secretEnv]);
+    const state = manifest?.state ?? "active";
+    const freshnessSeconds = h.lastSyncAt
+      ? Math.max(0, Math.round((Date.now() - Date.parse(h.lastSyncAt)) / 1000))
+      : null;
     return {
       id: c.id,
       kind: c.kind,
       name: c.name,
+      version: manifest?.version ?? "0.0.0",
       mode: c.mode,
-      enabled: c.secretEnv === null || Boolean(process.env[c.secretEnv]),
-      secretEnv: c.secretEnv,
-      secretConfigured: c.secretEnv === null ? true : Boolean(process.env[c.secretEnv]),
+      state,
+      enabled: state === "active" && secretConfigured,
+      description: manifest?.description ?? "",
+      authScheme: manifest?.auth.scheme ?? "none",
+      secretEnv: manifest?.auth.secretEnv ?? c.secretEnv ?? null,
+      secretConfigured,
+      capabilities: manifest?.capabilities ?? [],
+      limits: manifest?.limits ?? DEFAULT_LIMITS,
+      sync: manifest?.sync ?? {
+        mode: "manual",
+        intervalMinutes: 60,
+        cursorPath: null,
+        cursor: null,
+        watermark: null,
+      },
+      classification: manifest?.classification ?? "internal",
       lastSyncAt: h.lastSyncAt,
+      lastAttemptAt: h.lastAttemptAt,
       lastError: h.lastError,
+      lastErrorClass: h.lastErrorClass,
       ingested: h.ingested,
       deadLettered: h.deadLettered,
+      failures: h.failures,
+      processed: h.processed,
+      freshnessSeconds,
     };
   });
 }
@@ -122,6 +510,10 @@ export function connectorById(id: string): SyncConnector | null {
   return connectors.get(id) ?? null;
 }
 
+/* ────────────────────────────────────────────
+   Sync
+   ──────────────────────────────────────────── */
+
 /** Run a pull → map → ingest cycle. `dryRun` validates without admitting. */
 export async function runConnectorSync(
   id: string,
@@ -129,16 +521,39 @@ export async function runConnectorSync(
 ): Promise<SyncResult> {
   const connector = connectors.get(id);
   if (!connector) throw new Error(`connector_not_found: ${id}`);
-  if (connector.secretEnv && !process.env[connector.secretEnv]) {
+  const manifest = manifests.get(id);
+  if (manifest?.state === "revoked") {
     return {
       connectorId: id,
       dryRun: Boolean(opts.dryRun),
       pulled: 0,
       report: null,
-      skippedReason: `disabled: ${connector.secretEnv} is not set`,
+      skippedReason: `revoked: ${id} may not be used again`,
+      errorClass: "authentication",
+    };
+  }
+  if (manifest?.state === "suspended") {
+    return {
+      connectorId: id,
+      dryRun: Boolean(opts.dryRun),
+      pulled: 0,
+      report: null,
+      skippedReason: `suspended: ${id} is paused by an operator`,
+    };
+  }
+  const secretEnv = manifest?.auth.secretEnv ?? connector.secretEnv;
+  if (secretEnv && !process.env[secretEnv]) {
+    return {
+      connectorId: id,
+      dryRun: Boolean(opts.dryRun),
+      pulled: 0,
+      report: null,
+      skippedReason: `disabled: ${secretEnv} is not set`,
+      errorClass: "authentication",
     };
   }
   const h = healthOf(id);
+  h.lastAttemptAt = new Date().toISOString();
   try {
     const events = await connector.fetchEvents();
     if (opts.dryRun) {
@@ -147,20 +562,46 @@ export async function runConnectorSync(
     const report = ingestEvents(events as unknown[]);
     h.lastSyncAt = new Date().toISOString();
     h.lastError = null;
+    h.lastErrorClass = null;
     h.ingested += report.accepted.length;
     h.deadLettered += report.quarantined.length;
+    h.processed += events.length;
+    // The watermark moves to the newest thing admitted, so a reconciliation
+    // run knows where it got to.
+    const newest = events
+      .map((e) => e.occurredAt)
+      .filter(Boolean)
+      .sort()
+      .pop();
+    if (newest && manifest) manifest.sync.watermark = newest;
     return { connectorId: id, dryRun: false, pulled: events.length, report };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const errorClass = classifyError(err);
     h.lastError = message;
+    h.lastErrorClass = errorClass;
+    h.failures += 1;
     return {
       connectorId: id,
       dryRun: Boolean(opts.dryRun),
       pulled: 0,
       report: null,
       skippedReason: `sync_failed: ${message}`,
+      errorClass,
     };
   }
+}
+
+/** The incremental cursor a connector has consumed. */
+export function connectorCursor(id: string): string | null {
+  return manifests.get(id)?.sync.cursor ?? null;
+}
+
+export function setConnectorCursor(id: string, cursor: string): boolean {
+  const manifest = manifests.get(id);
+  if (!manifest) return false;
+  manifest.sync.cursor = cursor;
+  return true;
 }
 
 /* ────────────────────────────────────────────
@@ -247,10 +688,10 @@ function event(
 
 /**
  * Reference HRIS adapter: reports "record changed" facts for the frozen
- * synthetic pack. A real Workday/SuccessFactors adapter implements the
- * same contract (`fetchEvents`) with an authenticated HTTP client and a
- * change-detection query (e.g. effective-dated reports); the rest of the
- * pipeline is identical.
+ * synthetic pack. A real adapter implements the same contract
+ * (`fetchEvents`) with an authenticated HTTP client and a change-detection
+ * query (e.g. effective-dated reports); the rest of the pipeline is
+ * identical.
  */
 const hrisConnector: SyncConnector = {
   id: "hris-primary",
@@ -318,8 +759,73 @@ const itsmConnector: SyncConnector = {
   },
 };
 
-registerConnector(hrisConnector);
-registerConnector(itsmConnector);
+registerConnector(hrisConnector, {
+  version: "1.0.0",
+  description:
+    "Reference HRIS adapter. Reports effective-dated employee changes as journey events.",
+  // A simulated adapter holds no credential: there is no upstream to
+  // authenticate to. A live adapter replaces this with its own scheme and a
+  // secret REFERENCE (the name of an environment variable — never its value).
+  auth: { scheme: "none", secretEnv: null, headerName: null },
+  capabilities: [
+    {
+      id: "employee.read",
+      description: "Read employee master data and reporting lines.",
+      read: true,
+      write: false,
+      operations: ["employee"],
+    },
+    {
+      id: "org_unit.read",
+      description: "Read the organisational structure.",
+      read: true,
+      write: false,
+      operations: ["org_unit"],
+    },
+  ],
+  configSchema: [
+    { field: "baseUrl", type: "string", required: true, description: "The HRIS API root." },
+    { field: "intervalMinutes", type: "number", required: false, description: "Reconciliation interval." },
+  ],
+  config: { baseUrl: "https://synthetic.invalid/hris", intervalMinutes: 60 },
+  limits: { timeoutMs: 8_000, maxRetries: 3, rateLimitPerMinute: 60, backoffBaseMs: 500 },
+  sync: { mode: "webhook_first", intervalMinutes: 60, cursorPath: "meta.nextCursor", cursor: null, watermark: null },
+  classification: "confidential",
+});
+
+registerConnector(itsmConnector, {
+  version: "1.0.0",
+  description:
+    "Reference ITSM adapter. Projects external ticket state into the journey log so waiting-on-owner is real.",
+  // As with the HRIS adapter: simulated, so no credential. The live form of
+  // this connector uses an API-key header with the secret referenced by
+  // environment-variable name only.
+  auth: { scheme: "none", secretEnv: null, headerName: null },
+  capabilities: [
+    {
+      id: "service_request.read",
+      description: "Read ticket state and assignment.",
+      read: true,
+      write: false,
+      operations: ["service_request"],
+    },
+    {
+      id: "service_request.write",
+      description: "Create and update tickets in the external system.",
+      read: false,
+      write: true,
+      operations: ["service_request"],
+    },
+  ],
+  configSchema: [
+    { field: "baseUrl", type: "string", required: true, description: "The ITSM API root." },
+    { field: "timeoutMs", type: "number", required: false, description: "Per-call timeout." },
+  ],
+  config: { baseUrl: "https://synthetic.invalid/itsm", timeoutMs: 10_000 },
+  limits: { timeoutMs: 10_000, maxRetries: 3, rateLimitPerMinute: 120, backoffBaseMs: 500 },
+  sync: { mode: "webhook_first", intervalMinutes: 30, cursorPath: "meta.nextCursor", cursor: null, watermark: null },
+  classification: "confidential",
+});
 
 /* ────────────────────────────────────────────
    Asynchronous execution (§9)
@@ -354,5 +860,6 @@ registerJobHandler("connector_sync", async (job) => {
   // success: the queue must retry it or dead-letter it for a human.
   if (result.skippedReason?.startsWith("sync_failed")) throw new Error(result.skippedReason);
   if (result.skippedReason?.startsWith("disabled")) throw new Error(result.skippedReason);
+  if (result.skippedReason?.startsWith("revoked")) throw new Error(result.skippedReason);
   return result;
 });
