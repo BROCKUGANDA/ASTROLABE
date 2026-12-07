@@ -39,14 +39,15 @@ asks the server for a session for that identity and the server decides what it m
 
 | Console | What to look at first |
 | --- | --- |
-| Employee · Today | One next step, whose turn it is, honest late items, band card |
+| Employee · Today | One next step, whose turn it is, honest late items, band card, mobility next action |
 | Employee · Ask | A cited policy answer, or an abstention that names a human |
-| Employee · Requests | Prefilled intake, completeness check, confirm-what-gets-sent preview |
-| Employee · Me | Consent toggles, everything held about you, who looked at it |
-| HRBP | Ranked early-warning queue with evidence, escalation packet |
+| Employee · Requests | Prefilled intake, completeness check, confirm-what-gets-sent preview, your mobility case |
+| Employee · My profile | Your details as the platform holds them |
+| Employee · Privacy | Consent toggles, everything held about you, who looked at it |
+| HRBP | Ranked early-warning queue with evidence, escalation packet, mobility case workbench |
 | Manager | Only the steps the manager owns. No sentiment, no scores — by schema |
 | Judge | Scenario switcher, as-of clock, engine trace, degraded-mode simulator |
-| Admin | Operations Centre (volumes, SLA breaches, queue health, bottlenecks, connector health), workflow editor, ingestion report, kill switches, replay, audit chain, readiness checklist |
+| Admin | Operations workspace: Overview (volumes, SLA breaches, queue health, bottlenecks, connector health), work queues, versioned service directory, policy administration, Event Centre, analytics, governance, integrations, platform administration and the Handover Centre |
 
 ### Verify the whole thing
 
@@ -58,9 +59,10 @@ bun run backtest     # PRD §22 scorecard with every metric gate
 bun run verify       # all of the above plus a production build
 ```
 
-`bun test` is the gate that matters: **155 tests** covering all 42 friction signals at their
+`bun test` is the gate that matters: **331 tests** covering all 42 friction signals at their
 boundary values, replay/leakage invariance, consent suppression, band arithmetic, golden
-assessment snapshots, and negative authority tests that pass only when the server refuses.
+assessment snapshots, the request lifecycle log, owner availability and cover routing, and
+negative authority tests that pass only when the server refuses.
 
 ### Environment
 
@@ -92,7 +94,7 @@ is not rebuildable from the event log.
 > **Where CI runs.** This account is refused GitHub-hosted runner minutes: every `ubuntu-latest`
 > job — including an eight-line control that only echoes, and Dependabot's own runs — ended in
 > `startup_failure` with zero steps executed. CI therefore runs on a self-hosted runner registered
-> on the deployment VPS and labelled `astrolabe`, so it only takes this repo's jobs. Both workflows
+> on the deployment VPS and labelled `astrolabe`, so it only takes this repo's jobs. The workflows
 > pass there; the backtest scorecard is published to the run's job summary rather than as an
 > artifact, because the account is at its Actions artifact-storage quota. One line per workflow
 > returns it to `ubuntu-latest` wherever hosted minutes exist.
@@ -108,13 +110,31 @@ The image runs Next's standalone output as a non-root user and health-checks
 `/api/healthz`. `DATABASE_URL` must be **absolute**: a relative SQLite path is
 resolved against `prisma/schema.prisma`, which the standalone bundle does not
 carry. Create the schema in the mounted directory once with `bun run db:push`.
-`ghcr.io/brockuganda/astrolabe` is published on every `v*` tag.
+`ghcr.io/brockuganda/astrolabe` is published for `v*` tags pushed by hand; tags the pipeline
+creates use `GITHUB_TOKEN`, which GitHub does not let trigger other workflows, so the pipeline
+deploys the image it builds on the box instead.
+
+### Browsers and screens
+
+The shell is checked in Chromium at 360/390 px phones, tablet portrait and landscape, and
+desktop, with zero horizontal overflow and no console errors. It targets the browsers Next.js 16
+supports (current Chrome/Edge/Firefox, Safari 16.4+ and their iOS/Android equivalents) and keeps
+fallbacks where an engine may lag: `backdrop-filter` (with the `-webkit-` prefix and an opaque
+fallback), gradient text, `overflow: clip`, `100dvh`, and Windows forced-colours mode. Touch and
+tablet specifics live in the hardening block of `src/app/globals.css`: safe-area padding for
+notches, 16 px fields on coarse pointers so iOS does not zoom on focus, hover effects gated on
+hover-capable pointers so a tap does not leave cards lit, and a capped pixel ratio plus adaptive
+resolution for the 3D canvases.
 
 ### Where it is deployed
 
-`https://astrolabe.svalley.tech` — deployed from `main` by `scripts/deploy-vps.sh` (builds the
-current checkout as a local image tagged with the commit, swaps the container, re-attaches it to
-the edge network and smoke-tests the public URL), bound to
+`https://astrolabe.svalley.tech` — a green push to `main` carries itself to production:
+`.github/workflows/pipeline.yml` reuses CI, cuts the next semver tag from the commits
+(`scripts/version-next.ts`) and runs `scripts/deploy-vps.sh` (builds the tag as a local image,
+swaps the container, re-attaches it to the edge network and smoke-tests the public URL). If the
+new container is unhealthy or the smoke suite fails, the script restarts the previous image and
+the pipeline stops before recording the production deployment. `scripts/deploy-vps.sh <tag>`
+still deploys by hand. The container is bound to
 `127.0.0.1:3100` on the VPS and published through the shared Caddy edge via a machine-local
 `sites.d/astrolabe.svalley.tech.caddy` block. The DNS record is DNS-only, so Caddy issues its own
 Let's Encrypt certificate (renewed automatically; nothing to rotate). `SESSION_SECRET` is a
@@ -131,6 +151,38 @@ deployment and are not visible in any config file: every network attachment not 
 edge's own compose file is dropped (the crucible upstreams need `docker network connect
 crucible_default securevoice-ai-caddy-1` again), and the TLS volumes must be owned by the compose
 service user or Caddy starts with no certificate for any hostname.
+
+### Releasing, promotion and rollback
+
+`.github/workflows/pipeline.yml` is the delivery path for `main`:
+
+1. **verify** reuses `ci.yml` (the full gate).
+2. **version** reads conventional commits since the last tag and cuts the next
+   semver tag plus a GitHub Release (`scripts/version-next.ts`,
+   `src/lib/ops/versioning.ts`). A breaking change is major, `feat` minor,
+   `fix`/`perf`/`revert` patch, and a docs/chore/test-only push cuts nothing.
+3. **stage** deploys the tag to the **staging slot** on the VPS: container
+   `astrolabe-staging`, `127.0.0.1:3101`, its own data directory and session
+   secret. It is not publicly routed; the smoke suite runs against the
+   loopback port. Staging builds the image once.
+4. **promote** deploys the **same image** to production and targets the
+   `production` GitHub Environment, so required reviewers (or a wait timer /
+   branch rule) configured there are the approval gate. With no protection
+   rules it deploys automatically. `scripts/deploy-vps.sh` swaps the container,
+   smoke-tests the public URL and rolls back to the previous image if health or
+   the smoke suite fails.
+5. **record** writes the successful production deployment into GitHub's
+   deployment history.
+
+Manual promotion or rollback: **Actions → Pipeline → Run workflow**. Set
+`tag` to an existing release (e.g. `v1.1.0`) to promote or roll it back,
+`skip_staging` to go straight to production for an urgent rollback, and
+`dry_run` to verify and print the target without touching the VPS. Leaving
+`tag` empty cuts a new version from the commits, exactly like a push.
+
+Tags pushed by the pipeline use `GITHUB_TOKEN`, which GitHub does not let
+trigger other workflows, so `docker-publish.yml` and `release.yml` remain for
+manually pushed tags; the deployed artifact is the image built on the box.
 
 ### Hardening
 
@@ -215,8 +267,13 @@ src/lib/engine/        deterministic core — pure functions, no I/O, injected c
   assess.ts            fusion into bands, next-best-step ranking
   engine.ts            public surface + judge trace
 src/lib/policy/        retrieval, citation contract, abstain
-src/lib/requests/      intake schemas, payload hashing, owner directory (primary + backup)
+src/lib/ops/           operations read models: dashboard, analytics, Event Centre,
+                       workflow + policy registries, platform snapshot, section model
+src/lib/requests/      intake schemas, payload hashing, owner directory (primary + backup, versioned registry),
+                      availability windows + cover routing, the request lifecycle log
 src/lib/escalations/   packet store, 4-working-hour acknowledgement SLA, re-route
+src/lib/execution/    durable job queue: idempotent enqueue, retry/backoff, dead-letter, circuit breaker
+src/lib/mobility/     mobility case engine: eligibility, documents, manager/HRBP tasks, approvals
 src/lib/privacy/       sessions, permission matrix, row-level scope, purpose claims, audit chain
 src/lib/data/pack.ts   the synthetic pack: employees, events, requests, pulse, policies, consent
 src/components/astrolabe/  the six consoles and the widgets
@@ -245,6 +302,22 @@ authentication, role gating and row-level scope, payload-hash idempotency, the r
 machine, escalation packets with a named owner and a 4-hour acknowledgement deadline, k≥5
 aggregate suppression, credential redaction.
 
+Also real and enforced, because they were gaps and are now closed:
+
+- **The request lifecycle log** (`src/lib/requests/lifecycle.ts`). Every request transition is
+  appended — with the human who performed it and when — by the single mutation site, so the
+  status history on the employee's ticket is the real history rather than a summary of counters.
+  Acknowledgement and resolution latency are therefore *measured* (in chargeable working hours on
+  the employee's own calendar) and reported with their sample size, instead of being declared
+  unmeasurable. The Event Centre joins the same log, so a request that was acknowledged, returned
+  and re-assigned is three searchable facts.
+- **Owner availability and backup routing** (`src/lib/requests/directory.ts`). An absence window
+  is versioned directory configuration. While it is open, the named backup covers the queue; the
+  resolution path records `availability_cover:<primary>→<backup>(<reason>)`, the intake response
+  names both humans, and the Operations Overview lists the requests whose owner is away. If
+  nobody can cover, the primary still gets the work — an absent owner is a slow owner, not an
+  unroutable one.
+
 Simulated behind production-shaped interfaces: the downstream HR/IT/Learning/Facilities systems
 (reference connector adapters — `hris-primary`, `itsm-primary` — run offline against the synthetic
 pack through the same webhook/ingestion seam a real client would use; no live HRIS/ITSM tenant is
@@ -259,9 +332,13 @@ Deliberately not built, and named here rather than hidden:
   token-streamed.
 - **Keyword retrieval, not hybrid.** BM25-style scoring with section/title boosts. No embeddings,
   no vector store, no reranker.
-- **No Redis, no queues, no circuit breakers.** The hot path is in-process and sub-millisecond, so
-  the budgets hold without a cache. The degradation ladder, kill switches and the L0–L4 banner are
-  implemented and demonstrable in Judge mode; the distributed plumbing they would drive is not.
+- **No Redis, no external broker.** The hot path is in-process and sub-millisecond, so the budgets
+  hold without a cache. Slow, fallible work (connector syncs) goes through a durable in-process
+  execution queue with idempotent enqueue, exponential backoff, dead-lettering, per-target circuit
+  breakers and an opt-in worker (`ASTROLABE_ASYNC_WORKER=1`); it is not a distributed broker, and
+  the swap point is stated in the architecture doc. The degradation ladder, kill switches and the
+  L0–L4 banner are implemented and demonstrable in Judge mode; the distributed plumbing they would
+  drive is not.
   Connector ingestion does have its production-shaped front door — idempotent admission, replay
   ordering and a dead-letter list for conflicts (`src/lib/events/store.ts`) — as do workflow and
   policy administration (versioned registries with four-eyes approval and hot-swap publishing into
@@ -282,6 +359,7 @@ Deliberately not built, and named here rather than hidden:
 | Nothing about a person without a named human | An escalation with no owner is rejected with 422 at the schema layer, not in the UI |
 | Cite or say nothing | Every policy claim carries document, section and effective date; below the grounding threshold the answer abstains and hands off |
 | No performance use | Purpose limitation is asserted when a manager or HRBP payload is serialised |
+| Respect the employee's time | Quiet hours (their timezone), approved leave and an hourly cap hold non-urgent notifications; held messages wait in a digest; one kill switch stops everything |
 
 Try the move the judges will test: revoke pulse consent while the band card is on screen, then
 open the manager console and look at the network payload.

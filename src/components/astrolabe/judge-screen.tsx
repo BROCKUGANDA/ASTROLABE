@@ -490,7 +490,7 @@ function ScenariosView({ onLoad }: { onLoad: (employeeId: string) => void }) {
 
       <AsOfClock />
 
-      <ul className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+      <ul className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {scenarios?.map((sc) => {
           const emp = employees?.[sc.employeeId];
           const a = previewAssess[sc.id];

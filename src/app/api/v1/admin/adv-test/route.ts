@@ -19,6 +19,8 @@ import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { retrieve, type RetrievedChunk } from "@/lib/policy/retrieval";
 import { assess } from "@/lib/engine/engine";
+import { guard } from "@/lib/privacy/guard";
+import { appendAudit } from "@/lib/privacy/audit";
 import {
   employees,
   events,
@@ -83,6 +85,8 @@ const CONFLICT_THRESHOLD = 0.05; // 5% — scores within this ratio are "equal a
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
+  const auth = await guard(req, "admin");
+  if (!auth.ok) return auth.response;
 
   let body: { test?: string; question?: string; employeeId?: string; futureEventId?: string };
   try {
@@ -92,6 +96,14 @@ export async function POST(req: NextRequest) {
   }
 
   const test = body.test ?? "";
+  appendAudit({
+    actor: auth.session.sub,
+    actorRole: auth.session.role,
+    action: `admin.adv_test.${test || "unknown"}`,
+    subject: body.employeeId ?? auth.session.sub,
+    lawfulBasis: "legitimate_interests",
+    purpose: "adversarial_verification",
+  });
 
   /* =====================================================
      (b) Conflicting policies

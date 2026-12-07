@@ -17,7 +17,9 @@ import { guard } from "@/lib/privacy/guard";
 import { employees, getOwner } from "@/lib/data/pack";
 import { assess, engineNow } from "@/lib/engine/engine";
 import { buildEscalationPacket } from "@/lib/actions/actions";
-import { DEFAULT_DIRECTORY } from "@/lib/requests/directory";
+import { activeDirectory } from "@/lib/requests/directory";
+import { RATE_LIMITS } from "@/lib/rate-limit";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
 import {
   findExistingEscalation,
   noteEscalationDuplicate,
@@ -60,6 +62,10 @@ export async function POST(req: NextRequest) {
   const auth = await guard(req, "escalations.create");
   if (!auth.ok) return auth.response;
   const start = Date.now();
+
+  // 5 escalations per day per session (PRD §19) before any packet is built.
+  const rl = enforceRateLimit(req, "escalations", RATE_LIMITS.escalations, auth.session.sub);
+  if (!rl.ok && rl.response) return rl.response;
 
   let body: {
     employeeId?: string;
@@ -126,11 +132,13 @@ export async function POST(req: NextRequest) {
   const existing = findExistingEscalation(employee.id, rootCause, now);
   if (existing) {
     noteEscalationDuplicate(existing, at);
-    return success(escalationPayload(existing, true), {
-      servedFrom: "cache",
-      asOf: at,
-      latencyMs: Date.now() - start,
-    });
+    return rl.apply(
+      success(escalationPayload(existing, true), {
+        servedFrom: "cache",
+        asOf: at,
+        latencyMs: Date.now() - start,
+      }),
+    );
   }
 
   const stored = recordEscalation({
@@ -138,12 +146,14 @@ export async function POST(req: NextRequest) {
     rootCause,
     employee,
     nowIso: now,
-    directory: DEFAULT_DIRECTORY,
+    directory: activeDirectory(),
   });
 
-  return success(escalationPayload(stored, false), {
-    servedFrom: "live",
-    asOf: at,
-    latencyMs: Date.now() - start,
-  });
+  return rl.apply(
+    success(escalationPayload(stored, false), {
+      servedFrom: "live",
+      asOf: at,
+      latencyMs: Date.now() - start,
+    }),
+  );
 }

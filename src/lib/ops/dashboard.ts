@@ -24,7 +24,14 @@ import { assess, packData, type EngineData } from "@/lib/engine/assess";
 import { buildGraph } from "@/lib/engine/graph";
 import { computeStepStates } from "@/lib/engine/state";
 import { addWorkingHours, calendarFor } from "@/lib/engine/calendar";
-import { GROUP_OWNERS, personById } from "@/lib/requests/directory";
+import {
+  GROUP_OWNERS,
+  personById,
+  activeDirectory,
+  ownerAvailability,
+  backupFor,
+} from "@/lib/requests/directory";
+import { requestTimeline, acknowledgeLatency, resolveLatency } from "@/lib/requests/lifecycle";
 import { currentPublishedWorkflow } from "@/lib/ops/workflows";
 
 export interface EscalationSummary {
@@ -70,6 +77,22 @@ export interface OpsDashboard {
     slaBreached: number;
     pendingAcknowledgement: number;
     reassigned: number;
+    /** Submitted and still not acknowledged by any owner. */
+    neverAcknowledged: number;
+    /**
+     * Requests whose named owner is away right now, and who is covering. The
+     * absence is configuration in the versioned directory, so this is a
+     * routing fact rather than an opinion.
+     */
+    ownerAway: {
+      ref: string;
+      ownerId: string;
+      ownerName: string;
+      coveringId: string | null;
+      coveringName: string | null;
+      until: string | null;
+      reason: string | null;
+    }[];
     /** Newest resolutions first — the resolution history an operator audits. */
     resolutionHistory: {
       ref: string;
@@ -77,6 +100,10 @@ export interface OpsDashboard {
       ownerGroup: string;
       resolvedAt: string;
       status: string;
+      /** Working hours from submission to the terminal event, when measurable. */
+      resolvedInWorkingHours: number | null;
+      /** Working hours from submission to the first acknowledgement. */
+      acknowledgedInWorkingHours: number | null;
     }[];
   };
   escalations: {
@@ -157,17 +184,51 @@ export function buildOpsDashboard(opts?: {
   const byStatus: Record<string, number> = {};
   for (const r of data.requests) byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
 
+  // The resolution history is read from the request lifecycle log, so the
+  // timestamp is when the request actually reached a terminal state and the
+  // durations are measured rather than re-labelled open timestamps.
   const resolutionHistory = data.requests
     .filter((r) => RESOLVED_REQUEST_STATUSES.has(r.status))
-    .sort((a, b) => b.openedAt.localeCompare(a.openedAt))
-    .slice(0, 20)
-    .map((r) => ({
-      ref: r.ref,
-      type: r.type,
-      ownerGroup: r.ownerGroup,
-      resolvedAt: r.openedAt,
-      status: r.status,
-    }));
+    .map((r) => {
+      const timeline = requestTimeline(r.id);
+      const terminal = [...timeline]
+        .reverse()
+        .find((e) => e.kind === "resolved" || e.kind === "closed");
+      const ack = acknowledgeLatency(r.id);
+      const res = resolveLatency(r.id);
+      return {
+        ref: r.ref,
+        type: r.type,
+        ownerGroup: r.ownerGroup,
+        resolvedAt: terminal?.occurredAt ?? r.openedAt,
+        status: r.status,
+        resolvedInWorkingHours: res?.workingHours ?? null,
+        acknowledgedInWorkingHours: ack?.workingHours ?? null,
+      };
+    })
+    .sort((a, b) => b.resolvedAt.localeCompare(a.resolvedAt))
+    .slice(0, 20);
+
+  // Owners who are away right now, and the requests sitting with them.
+  const directory = activeDirectory();
+  const ownerAway = data.requests
+    .filter((r) => isOpen(r))
+    .map((r) => {
+      const status = ownerAvailability(directory, r.assignee, asOf);
+      if (status.available) return null;
+      // The named backup in the directory is the human who covers the queue.
+      const cover = backupFor(directory, r.assignee);
+      return {
+        ref: r.ref,
+        ownerId: r.assignee,
+        ownerName: personById(r.assignee)?.name ?? r.assignee,
+        coveringId: cover?.id ?? null,
+        coveringName: cover?.name ?? null,
+        until: status.until,
+        reason: status.reason,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
 
   // Step-level outstanding work, derived per employee from the event log.
   const graph = buildGraph(data.steps);
@@ -253,6 +314,13 @@ export function buildOpsDashboard(opts?: {
       slaBreached: data.requests.filter(isBreached).length,
       pendingAcknowledgement: data.requests.filter((r) => r.status === "submitted").length,
       reassigned: data.requests.filter((r) => r.reassignCount > 0).length,
+      neverAcknowledged: data.requests.filter(
+        (r) =>
+          isOpen(r) &&
+          requestTimeline(r.id).some((e) => e.kind === "submitted") &&
+          !requestTimeline(r.id).some((e) => e.kind === "acknowledged"),
+      ).length,
+      ownerAway,
       resolutionHistory,
     },
     escalations: {

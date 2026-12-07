@@ -1,6 +1,14 @@
 "use client";
 
-import { useRef, useMemo, useLayoutEffect, Component, type ReactNode } from "react";
+import {
+  useRef,
+  useMemo,
+  useLayoutEffect,
+  useState,
+  useEffect,
+  Component,
+  type ReactNode,
+} from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useReducedMotion } from "framer-motion";
 import { Float, Sparkles, Torus } from "@react-three/drei";
@@ -40,6 +48,26 @@ interface AstrolabeProps {
    ./fit — and refitted whenever the canvas resizes, so on-screen size is
    driven by the container, never by a scale that can overflow it.
    ------------------------------------------------------------ */
+
+/* ------------------------------------------------------------
+   RENDER QUALITY
+
+   A 3x phone screen shades nine times the fragments of a 1x one, and the
+   instrument is animation, not a still: the extra pixels buy little and cost
+   the frame budget. Cap the pixel ratio on coarse pointers and let R3F drop
+   resolution further if frames run long. Desktops keep the full 2x cap.
+   ------------------------------------------------------------ */
+function useCanvasDpr(): [number, number] {
+  const [dpr, setDpr] = useState<[number, number]>([1, 2]);
+  useEffect(() => {
+    const coarse = window.matchMedia("(pointer: coarse)");
+    const apply = () => setDpr(coarse.matches ? [1, 1.5] : [1, 2]);
+    apply();
+    coarse.addEventListener("change", apply);
+    return () => coarse.removeEventListener("change", apply);
+  }, []);
+  return dpr;
+}
 
 function FitCamera({ radius }: { radius: number }) {
   const camera = useThree((s) => s.camera);
@@ -333,13 +361,15 @@ function FloatingParticles() {
 export function Astrolabe3D({ spin = true }: { spin?: boolean }) {
   const reduceMotion = useReducedMotion();
   const animate = spin && !reduceMotion;
+  const dpr = useCanvasDpr();
   const fallback = <AstrolabeCSSFallback />;
 
   return (
     <Canvas3DErrorBoundary fallback={fallback}>
       <Canvas
         camera={{ position: [0, 0, 5], fov: 40 }}
-        dpr={[1, 2]}
+        dpr={dpr}
+        performance={{ min: 0.5 }}
         gl={{ antialias: true, alpha: true }}
         style={{ background: "transparent" }}
       >
@@ -531,11 +561,13 @@ function OrbitScene({ journeySteps }: { journeySteps: OrbitStep[] }) {
 }
 
 export function JourneyOrbit3D({ steps: journeySteps }: { steps: OrbitStep[] }) {
+  const dpr = useCanvasDpr();
   return (
     <Canvas3DErrorBoundary fallback={<AstrolabeCSSFallback />}>
       <Canvas
         camera={{ position: [0, 0, 6], fov: 40 }}
-        dpr={[1, 2]}
+        dpr={dpr}
+        performance={{ min: 0.5 }}
         gl={{ alpha: true, antialias: true }}
         style={{ background: "transparent" }}
       >
@@ -587,11 +619,13 @@ function BandSphereScene({ band }: { band: "steady" | "watch" | "friction" | "bl
 }
 
 export function BandSphere3D({ band }: { band: "steady" | "watch" | "friction" | "blocked" }) {
+  const dpr = useCanvasDpr();
   return (
     <Canvas3DErrorBoundary fallback={<AstrolabeCSSFallback />}>
       <Canvas
         camera={{ position: [0, 0, 3], fov: 40 }}
-        dpr={[1, 2]}
+        dpr={dpr}
+        performance={{ min: 0.5 }}
         gl={{ alpha: true, antialias: true }}
         style={{ background: "transparent" }}
       >

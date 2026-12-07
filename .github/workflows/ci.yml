@@ -16,8 +16,10 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  # Main is covered by pipeline.yml, which calls this workflow as its verify
+  # gate and then versions and deploys the green result. Keeping `push: main`
+  # here would run every gate twice per merge.
+  workflow_call:
   workflow_dispatch:
 
 concurrency:

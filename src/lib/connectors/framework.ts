@@ -35,6 +35,7 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { ingestEvents, type IngestReport } from "@/lib/events/store";
+import { enqueueJob, registerJobHandler, type EnqueueResult } from "@/lib/execution/queue";
 import type { JourneyEvent } from "@/lib/data/pack";
 import { employees, serviceRequests } from "@/lib/data/pack";
 
@@ -319,3 +320,39 @@ const itsmConnector: SyncConnector = {
 
 registerConnector(hrisConnector);
 registerConnector(itsmConnector);
+
+/* ────────────────────────────────────────────
+   Asynchronous execution (§9)
+   ──────────────────────────────────────────── */
+
+/**
+ * Enqueue a connector sync as a durable job instead of awaiting it in the
+ * request. The idempotency key means a double-click, a retried request or a
+ * scheduler that fires twice runs the connector once. The caller may pass a
+ * key (e.g. a scheduler window) or accept the minute bucket default.
+ */
+export function enqueueConnectorSync(
+  connectorId: string,
+  opts: { dryRun?: boolean; idempotencyKey?: string; now?: Date } = {},
+): EnqueueResult {
+  if (!connectors.has(connectorId)) throw new Error(`connector_not_found: ${connectorId}`);
+  const now = opts.now ?? new Date();
+  return enqueueJob({
+    kind: "connector_sync",
+    target: connectorId,
+    payload: { connectorId, dryRun: Boolean(opts.dryRun) },
+    idempotencyKey:
+      opts.idempotencyKey ?? `connector_sync:${connectorId}:${now.toISOString().slice(0, 16)}`,
+    now,
+  });
+}
+
+registerJobHandler("connector_sync", async (job) => {
+  const connectorId = String(job.payload.connectorId ?? job.target);
+  const result = await runConnectorSync(connectorId, { dryRun: job.payload.dryRun === true });
+  // A connector that reports a skipped/failed sync is a failed job, not a
+  // success: the queue must retry it or dead-letter it for a human.
+  if (result.skippedReason?.startsWith("sync_failed")) throw new Error(result.skippedReason);
+  if (result.skippedReason?.startsWith("disabled")) throw new Error(result.skippedReason);
+  return result;
+});

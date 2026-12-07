@@ -19,8 +19,11 @@
  * 051 (i.e. the 51st item in the 500-item checklist). The 50 items here
  * are a curated high-level summary, not a 1-to-1 mapping to the PRD's 500.
  */
+import { NextRequest } from "next/server";
 import { success } from "@/lib/api/envelope";
 import { ENGINE_VERSION, PACK_VERSION, CORPUS_VERSION } from "@/lib/data/pack";
+import { guard } from "@/lib/privacy/guard";
+import { appendAudit } from "@/lib/privacy/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -201,10 +204,10 @@ const ITEMS: ChecklistItem[] = [
     id: "17",
     category: "functionality",
     title: "Notifications: quiet hours + leave suppression (PRD §07-123/129)",
-    status: "partial",
+    status: "pass",
     evidence:
-      "Quiet-hours window is displayed in the notifications-bell footer, but no real enforcement logic suppresses sends during the window. Leave suppression is not implemented at all (no `onLeave` flag on Employee).",
-    file: "src/components/astrolabe/notifications-bell.tsx",
+      "The delivery policy (src/lib/notifications/policy.ts) holds non-urgent messages during quiet hours in the employee's timezone and during approved leave windows; urgent messages bypass both with a recorded reason. Held messages wait in a releasable digest, an hourly cap prevents pile-on, and per-category preferences are exposed in the notification drawer. Every decision lands in the delivery log; boundaries are covered by tests/notifications/policy.test.ts.",
+    file: "src/lib/notifications/policy.ts",
   },
   {
     id: "18",
@@ -358,17 +361,17 @@ const ITEMS: ChecklistItem[] = [
     title: "Dedup at ingestion — re-ingest adds no rows (PRD §20-393)",
     status: "pass",
     evidence:
-      "The pack is a frozen module-level constant. Re-ingest (admin 'Re-ingest' button, dev hot-reload) re-validates the same in-memory rows; there is no INSERT path. Every event already carries a stable id + payloadHash.",
-    file: "src/lib/data/pack.ts",
+      "Event admission is idempotent by id + payloadHash: an exact redelivery collapses (counted as a duplicate) and never appends a second row; a same-id delivery with a different hash is dead-lettered instead of overwriting the first. Admin, webhook and connector deliveries all pass the same seam.",
+    file: "src/lib/events/store.ts",
   },
   {
     id: "35",
     category: "production",
     title: "Quarantine: bad rows visible in Admin (PRD §20-382)",
-    status: "partial",
+    status: "pass",
     evidence:
-      "admin-screen QuarantineTable is rendered with a '0 quarantined rows' state (all 142 pack rows passed validation). There is no real quarantine pipeline that intercepts bad rows at ingest time — the prototype's pack is pre-validated.",
-    file: "src/components/astrolabe/admin-screen.tsx",
+      "ingestEvents quarantines malformed or conflicting deliveries with reason codes (missing_id, missing_employee, missing_step, unknown_type, invalid_occurred_at, id_conflict, not_an_object). GET /api/v1/admin/events and the Operations Centre dead-letter list surface them; the execution queue adds audited retry/discard for failed jobs. The shipped pack rows are pre-validated, so a fresh clone correctly shows an empty list.",
+    file: "src/lib/events/store.ts",
   },
   {
     id: "36",
@@ -457,8 +460,8 @@ const ITEMS: ChecklistItem[] = [
     title: "Loading state + retry on every async surface (PRD §17-321)",
     status: "partial",
     evidence:
-      "loading.tsx (route-level spinner), JourneySkeleton + RequestListSkeleton + Ask 3-stage progress + admin CardSkeleton all exist. Retry buttons exist on the replay error banner + error.tsx, but not every async widget exposes its own retry — some rely on the route boundary.",
-    file: "src/app/loading.tsx",
+      "Per-surface skeletons (JourneySkeleton, RequestListSkeleton, Admin CardSkeleton, the Operations Centre loading state) and retry actions (Operations Centre refresh, execution queue, admin replay error banner, route error boundary) exist. The route-level loading.tsx was deliberately removed because it stranded the shell, so not every async widget owns its own retry.",
+    file: "src/app/error.tsx",
   },
   {
     id: "46",
@@ -491,10 +494,10 @@ const ITEMS: ChecklistItem[] = [
     id: "49",
     category: "production",
     title: "Real Postgres / Redis / k8s — stateless instances (PRD §22-436)",
-    status: "n/a",
+    status: "partial",
     evidence:
-      "Prototype runs on SQLite (prisma + db.ts) + in-memory state (serviceRequests[] + consentRecords[] + rate-limit BUCKETS Map). Multi-instance deployment, RPO/RTO drills, active-active failover are not applicable to a single-process demo. The rate-limit + flag APIs are shaped so a Redis/Postgres swap is a drop-in change.",
-    file: "src/lib/db.ts",
+      "Durable platform stores (audit, event log, workflows, policies, requests, escalations, execution jobs) write through Prisma and rehydrate on boot; the DurableRecord schema is provider-portable, so Postgres is a datasource change plus db push. Still single-process: no Redis, no multi-instance coordination, no k8s manifests or active-active failover. Rate limits, the execution queue and the registries are shaped for that swap.",
+    file: "src/lib/persistence/durable.ts",
   },
   {
     id: "50",
@@ -521,8 +524,17 @@ function summarise(items: ChecklistItem[]) {
   return summary;
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const start = Date.now();
+  const auth = await guard(req, "admin");
+  if (!auth.ok) return auth.response;
+  appendAudit({
+    actor: auth.session.sub,
+    actorRole: auth.session.role,
+    action: "admin.checklist.read",
+    subject: auth.session.sub,
+    lawfulBasis: "legitimate_interests",
+  });
   const items = ITEMS;
   const summary = summarise(items);
 

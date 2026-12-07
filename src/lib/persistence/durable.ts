@@ -39,7 +39,11 @@ export type DurableTable =
   | "workflow"
   | "policy"
   | "request"
-  | "escalation";
+  | "request_event"
+  | "escalation"
+  | "execution_job"
+  | "mobility_case"
+  | "directory";
 
 export interface DurableRow {
   key: string;
@@ -176,7 +180,11 @@ export interface RehydrateReport {
   publishedWorkflowId: string | null;
   policies: number;
   requests: number;
+  requestEvents: number;
   escalations: number;
+  executionJobs: number;
+  mobilityCases: number;
+  directoryVersions: number;
 }
 
 /**
@@ -194,7 +202,11 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     workflowsRaw,
     policiesRaw,
     requestsRaw,
+    requestEventsRaw,
     escalationsRaw,
+    executionJobsRaw,
+    mobilityCasesRaw,
+    directoryRowsRaw,
   ] = await Promise.all([
     backend.loadAll("audit"),
     backend.loadAll("event_admitted"),
@@ -203,7 +215,11 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     backend.loadAll("workflow"),
     backend.loadAll("policy"),
     backend.loadAll("request"),
+    backend.loadAll("request_event"),
     backend.loadAll("escalation"),
+    backend.loadAll("execution_job"),
+    backend.loadAll("mobility_case"),
+    backend.loadAll("directory"),
   ]);
 
   const auditMod = await import("@/lib/privacy/audit");
@@ -239,9 +255,38 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     requestsRaw.map((r) => r.payload) as Parameters<typeof requestsMod.restoreRequests>[0],
   );
 
+  const lifecycleMod = await import("@/lib/requests/lifecycle");
+  lifecycleMod.restoreRequestEvents(
+    requestEventsRaw.map((r) => r.payload) as Parameters<
+      typeof lifecycleMod.restoreRequestEvents
+    >[0],
+  );
+
   const escalationsMod = await import("@/lib/escalations/store");
   escalationsMod.restoreEscalations(
     escalationsRaw.map((r) => r.payload) as Parameters<typeof escalationsMod.restoreEscalations>[0],
+  );
+
+  const executionMod = await import("@/lib/execution/queue");
+  const executionJobs = executionMod.restoreExecutionJobs(
+    executionJobsRaw.map((r) => r.payload) as Parameters<
+      typeof executionMod.restoreExecutionJobs
+    >[0],
+  );
+
+  const mobilityMod = await import("@/lib/mobility/cases");
+  const mobilityCases = mobilityMod.restoreMobilityCases(
+    mobilityCasesRaw.map((r) => r.payload) as Parameters<
+      typeof mobilityMod.restoreMobilityCases
+    >[0],
+  );
+
+  const directoryMod = await import("@/lib/requests/directory");
+  const directoryVersions = directoryRowsRaw.length;
+  directoryMod.restoreDirectoryVersions(
+    directoryRowsRaw.map((r) => r.payload) as Parameters<
+      typeof directoryMod.restoreDirectoryVersions
+    >[0],
   );
 
   const report: RehydrateReport = {
@@ -254,7 +299,11 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     publishedWorkflowId: publishedId,
     policies: policiesRaw.length,
     requests: requestsRaw.length,
+    requestEvents: requestEventsRaw.length,
     escalations: escalationsRaw.length,
+    executionJobs,
+    mobilityCases,
+    directoryVersions,
   };
   logger.info("durable rehydrate complete", { ...report });
   return report;

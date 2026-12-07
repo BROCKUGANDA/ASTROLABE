@@ -32,6 +32,9 @@ const baseConfig: SsoConfig = {
   roleClaim: "groups",
   groupMap: { "Emirates-HRBP": "hrbp", "Emirates-Admin": "admin" },
   allowedGroups: ["Emirates-HRBP", "Emirates-Admin"],
+  mfaAmrValues: ["mfa", "otp"],
+  mfaAcrValue: null,
+  requireMfaForPrivileged: true,
 };
 
 beforeEach(() => resetReplayCache());
@@ -108,11 +111,66 @@ describe("sessionFromAssertion", () => {
     };
     // Token lists HRBP first, config lists Admin first → admin wins.
     const r = sessionFromAssertion(
-      { ...assertion, groups: ["Emirates-HRBP", "Emirates-Admin"], assertionId: "assert-5" },
+      {
+        ...assertion,
+        groups: ["Emirates-HRBP", "Emirates-Admin"],
+        amr: ["mfa"],
+        assertionId: "assert-5",
+      },
       cfg,
       () => [],
     );
     expect(r.ok && r.role).toBe("admin");
+  });
+
+  test("a privileged role needs an MFA indicator from the IdP", () => {
+    const adminAssertion = {
+      ...assertion,
+      groups: ["Emirates-Admin"],
+      assertionId: "assert-mfa-1",
+    };
+    expect(sessionFromAssertion(adminAssertion, baseConfig, resolveScope)).toEqual({
+      ok: false,
+      reason: "mfa_required",
+    });
+    expect(
+      sessionFromAssertion(
+        { ...adminAssertion, amr: ["pwd"], assertionId: "assert-mfa-2" },
+        baseConfig,
+        resolveScope,
+      ),
+    ).toEqual({ ok: false, reason: "mfa_required" });
+
+    const ok = sessionFromAssertion(
+      { ...adminAssertion, amr: ["pwd", "otp"], assertionId: "assert-mfa-3" },
+      baseConfig,
+      resolveScope,
+    );
+    expect(ok.ok && ok.role).toBe("admin");
+  });
+
+  test("ACR counts as MFA when the IdP uses it, and the opt-out is explicit", () => {
+    const adminAssertion = {
+      ...assertion,
+      groups: ["Emirates-Admin"],
+      assertionId: "assert-acr-1",
+      acr: "urn:emirates:loa:high",
+    };
+    expect(
+      sessionFromAssertion(
+        adminAssertion,
+        { ...baseConfig, mfaAcrValue: "urn:emirates:loa:high" },
+        resolveScope,
+      ).ok,
+    ).toBe(true);
+
+    // Explicit configuration, not an accident: single-factor admins allowed.
+    const relaxed = sessionFromAssertion(
+      { ...adminAssertion, acr: null, assertionId: "assert-acr-2" },
+      { ...baseConfig, requireMfaForPrivileged: false },
+      resolveScope,
+    );
+    expect(relaxed.ok && relaxed.role).toBe("admin");
   });
 });
 
@@ -133,6 +191,15 @@ describe("ssoConfig", () => {
     expect(cfg).not.toBeNull();
     expect(cfg?.groupMap).toEqual({ "Emirates-Admin": "admin" });
     expect(cfg?.allowedGroups).toEqual(["Emirates-Admin"]);
+    // MFA for privileged roles is on unless explicitly switched off.
+    expect(cfg?.requireMfaForPrivileged).toBe(true);
+    expect(
+      ssoConfig(env({ ASTROLABE_SSO_ALLOW_SINGLE_FACTOR_ADMIN: "1" }))?.requireMfaForPrivileged,
+    ).toBe(false);
+    expect(ssoConfig(env({ ASTROLABE_SSO_MFA_AMR: "otp, fido2" }))?.mfaAmrValues).toEqual([
+      "otp",
+      "fido2",
+    ]);
   });
 
   test("missing pieces mean disabled, never open", () => {

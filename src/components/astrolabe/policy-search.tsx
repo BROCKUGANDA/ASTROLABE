@@ -521,7 +521,11 @@ function PolicySearchBody({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             className="absolute inset-0 z-10 flex items-center justify-center p-4"
-            style={{ background: "rgba(11,17,28,0.78)", backdropFilter: "blur(8px)" }}
+            style={{
+              background: "rgba(11,17,28,0.78)",
+              backdropFilter: "blur(8px)",
+              WebkitBackdropFilter: "blur(8px)",
+            }}
             onClick={() => setOpenDoc(null)}
           >
             <motion.div

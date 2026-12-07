@@ -46,8 +46,16 @@ import {
   ArrowUpDown,
   RefreshCw,
   X,
+  BarChart3,
+  BookOpen,
+  ClipboardCheck,
+  Plug,
+  Wrench,
+  Gauge,
+  Users,
 } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
+import { OPS_SECTION_META, type OpsSection } from "@/lib/ops/sections";
 import { BandChip, type Band as BandT } from "@/components/astrolabe/widgets";
 import { Switch } from "@/components/ui/switch";
 import { Progress } from "@/components/ui/progress";
@@ -55,6 +63,13 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/compone
 import { PilotPlanPage } from "@/components/astrolabe/pilot-plan-page";
 import { OpsCentreCard } from "@/components/astrolabe/ops-centre";
 import { WorkflowEditor } from "@/components/astrolabe/workflow-editor";
+import { EventCentre } from "@/components/astrolabe/event-centre";
+import { AnalyticsPanel } from "@/components/astrolabe/analytics-panel";
+import { ServiceDirectoryPanel } from "@/components/astrolabe/service-directory";
+import { PolicyAdministrationPanel } from "@/components/astrolabe/policy-administration";
+import { WorkQueuesPanel } from "@/components/astrolabe/work-queues";
+import { IntegrationsPanel } from "@/components/astrolabe/integrations-panel";
+import { HandoverCentre } from "@/components/astrolabe/handover-centre";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { NumberTicker, Tilt3D, RevealOnScroll } from "@/components/astrolabe/micro-interactions";
@@ -1465,7 +1480,7 @@ function FeatureFlagsPanel() {
         <Progress value={healthPct} className="h-1.5" />
       </div>
 
-      <ul className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+      <ul className="grid grid-cols-1 md:grid-cols-2 gap-2">
         {FEATURE_FLAGS.map((f, i) => (
           <FeatureFlagRow
             key={f.key}
@@ -2852,13 +2867,35 @@ function ChecklistSection({
 /* ============================================================
    Root
    ============================================================ */
+const SECTION_ICONS: Record<OpsSection, typeof Activity> = {
+  overview: Gauge,
+  journeys: GitBranch,
+  queues: Wrench,
+  directory: Users,
+  policies: BookOpen,
+  events: Activity,
+  analytics: BarChart3,
+  governance: ShieldCheck,
+  integrations: Plug,
+  platform: Server,
+  handover: ClipboardCheck,
+};
+
+const GROUP_LABELS: Record<"operate" | "administer" | "assure", { en: string; ar: string }> = {
+  operate: { en: "Operate", ar: "التشغيل" },
+  administer: { en: "Administer", ar: "الإدارة" },
+  assure: { en: "Assure", ar: "الضمان" },
+};
+
 export function AdminScreen() {
   const locale = useAppStore((s) => s.locale);
   const dir = locale === "ar" ? "rtl" : "ltr";
+  const ar = locale === "ar";
   const [pilotOpen, setPilotOpen] = useState(false);
+  const [section, setSection] = useState<OpsSection>("overview");
 
   return (
-    <div dir={dir} className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-10">
+    <div dir={dir} className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-10">
       <header className="mb-6">
         <div className="flex items-start justify-between flex-wrap gap-3">
           <div>
@@ -2867,18 +2904,28 @@ export function AdminScreen() {
               style={{ color: "var(--brand-400)" }}
             >
               <Server className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>{locale === "ar" ? "وحدة الإدارة" : "Admin console"}</span>
+              <span>{ar ? "بيئة العمليات" : "Operations environment"}</span>
+              <span
+                className="rounded-full px-2 py-0.5 text-[9px] font-medium normal-case tracking-normal"
+                style={{
+                  color: "var(--accent-500)",
+                  border: "1px solid color-mix(in srgb, var(--accent-500) 30%, transparent)",
+                  background: "color-mix(in srgb, var(--accent-500) 10%, transparent)",
+                }}
+              >
+                {ar ? "محمي بالأدوار" : "role-gated"}
+              </span>
             </div>
             <h1
               className="mt-2 text-[26px] sm:text-[30px] font-semibold tracking-tight"
               style={{ color: "var(--text-hi)" }}
             >
-              {locale === "ar" ? "لوحة التشغيل" : "Operability console"}
+              {ar ? "مساحة عمل العمليات" : "Operations workspace"}
             </h1>
-            <p className="mt-1 text-[13px]" style={{ color: "var(--text-mid)" }}>
-              {locale === "ar"
-                ? "الابتلاع، الحجر الصحي، النصوص، الأعلام، الإعادة، سلسلة التدقيق، والصحة — كلها في مكان واحد."
-                : "Ingestion, quarantine, corpus, flags, replay, audit chain, and health — all in one place."}
+            <p className="mt-1 max-w-[76ch] text-[13px]" style={{ color: "var(--text-mid)" }}>
+              {ar
+                ? "الرقابة التشغيلية والإدارة والضمان في مكان واحد: كل سطح يعمل على بيانات حقيقية من الحزمة، وكل إجراء يُسجَّل."
+                : "Operational control, administration and assurance in one place: every surface works on real pack data and every action is recorded."}
             </p>
           </div>
           <button
@@ -2891,22 +2938,77 @@ export function AdminScreen() {
             }}
           >
             <ClipboardList className="w-4 h-4" strokeWidth={1.75} />
-            {locale === "ar" ? "خطة التجربة" : "Pilot plan"}
+            {ar ? "خطة التجربة" : "Pilot plan"}
           </button>
         </div>
       </header>
 
-      <div className="space-y-4">
-        <OpsCentreCard />
-        <WorkflowEditor />
-        <ProductionReadinessCard />
-        <IngestionReportCard />
-        <QuarantineTable />
-        <CorpusVersionCard />
-        <FeatureFlagsPanel />
-        <ReplayPanel />
-        <AuditChainPanel />
-        <HealthEndpoints />
+      <div className="grid gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
+        <nav
+          aria-label={ar ? "أقسام العمليات" : "Operations sections"}
+          className="flex gap-1 overflow-x-auto rounded-[14px] p-2 lg:sticky lg:top-20 lg:h-fit lg:flex-col lg:overflow-visible"
+          style={{ background: "var(--surface-1)", border: "1px solid var(--border)" }}
+        >
+          {(["operate", "administer", "assure"] as const).map((group) => (
+            <div key={group} className="flex gap-1 lg:flex-col lg:contents">
+              <div
+                className="hidden px-2 pb-1 pt-2 text-[9px] font-semibold uppercase tracking-[0.16em] lg:block"
+                style={{ color: "var(--text-lo)" }}
+              >
+                {ar ? GROUP_LABELS[group].ar : GROUP_LABELS[group].en}
+              </div>
+              {OPS_SECTION_META.filter((m) => m.group === group).map((meta) => {
+                const Icon = SECTION_ICONS[meta.id];
+                const active = section === meta.id;
+                return (
+                  <button
+                    key={meta.id}
+                    type="button"
+                    onClick={() => setSection(meta.id)}
+                    aria-current={active ? "page" : undefined}
+                    className="ast-focus inline-flex h-9 shrink-0 items-center gap-2 rounded-full px-3 text-[12px] font-medium whitespace-nowrap transition-colors lg:w-full"
+                    style={{
+                      background: active ? "var(--brand-500)" : "transparent",
+                      color: active ? "var(--surface-0)" : "var(--text-mid)",
+                      border: `1px solid ${active ? "var(--brand-500)" : "transparent"}`,
+                    }}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    {ar ? meta.labelAr : meta.label}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="min-w-0 space-y-4">
+          {section === "overview" && <OpsCentreCard />}
+          {section === "journeys" && <WorkflowEditor />}
+          {section === "queues" && <WorkQueuesPanel />}
+          {section === "directory" && <ServiceDirectoryPanel />}
+          {section === "policies" && <PolicyAdministrationPanel />}
+          {section === "events" && <EventCentre />}
+          {section === "analytics" && <AnalyticsPanel />}
+          {section === "governance" && (
+            <>
+              <AuditChainPanel />
+              <FeatureFlagsPanel />
+              <ProductionReadinessCard />
+            </>
+          )}
+          {section === "integrations" && <IntegrationsPanel />}
+          {section === "platform" && (
+            <>
+              <IngestionReportCard />
+              <QuarantineTable />
+              <CorpusVersionCard />
+              <ReplayPanel />
+              <HealthEndpoints />
+            </>
+          )}
+          {section === "handover" && <HandoverCentre onNavigate={setSection} />}
+        </div>
       </div>
 
       {/* Pilot plan modal */}
@@ -2920,7 +3022,7 @@ export function AdminScreen() {
           }}
         >
           <DialogTitle className="sr-only">
-            {locale === "ar" ? "خطة التجربة" : "Pilot plan"}
+            {ar ? "خطة التجربة" : "Pilot plan"}
           </DialogTitle>
           <PilotPlanPage />
         </DialogContent>

@@ -31,6 +31,7 @@ import { resolveAsOf } from "@/lib/engine/clock";
 import type { IntakeSchema } from "@/lib/actions/actions";
 import { resolveOwnerFromDirectory, type OwnerResolution } from "./directory";
 import { persistRequest } from "./ledger";
+import { recordRequestEvent } from "./lifecycle";
 
 /** PRD §12 — a repeat of the same intent inside one day is a duplicate. */
 export const DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -340,6 +341,20 @@ export function commitIntake(assessment: IntakeAssessment): CommitResult {
 
   serviceRequests.push(request);
   persistRequest(request);
+
+  // The opening event of the lifecycle log: the request exists, it is
+  // submitted, and it was submitted by this employee. Every later transition
+  // appends to this history.
+  recordRequestEvent({
+    requestId: request.id,
+    employeeId: employee.id,
+    ownerGroup: request.ownerGroup,
+    kind: "submitted",
+    fromStatus: null,
+    occurredAt: openedAt,
+    actorId: employee.id,
+    actorLabel: employee.displayName,
+  });
 
   const record: IntakeRecord = {
     requestId: id,

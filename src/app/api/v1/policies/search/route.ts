@@ -16,6 +16,7 @@ import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { policies, NOW, type Locale } from "@/lib/data/pack";
 import { tokenize } from "@/lib/policy/retrieval";
+import { guard } from "@/lib/privacy/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +68,8 @@ function isStale(reviewDate: string): boolean {
 
 export async function GET(req: NextRequest) {
   const start = Date.now();
+  const auth = await guard(req, "policies.read");
+  if (!auth.ok) return auth.response;
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim();
   const lang = (req.nextUrl.searchParams.get("lang") ?? "all").toLowerCase();
   const doc = (req.nextUrl.searchParams.get("doc") ?? "").trim();

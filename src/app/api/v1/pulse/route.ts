@@ -8,6 +8,8 @@ import { pulseResponses, employees, getConsent, type PulseResponse } from "@/lib
 import { guard } from "@/lib/privacy/guard";
 import { appendAudit } from "@/lib/privacy/audit";
 import { assess, engineNow, resolveAsOf } from "@/lib/engine/engine";
+import { RATE_LIMITS } from "@/lib/rate-limit";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +73,11 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  // Rate limit before the consent gate and the append (PRD §19), keyed on the
+  // signed session rather than the body.
+  const rl = enforceRateLimit(req, "pulse", RATE_LIMITS.pulse, auth.session.sub);
+  if (!rl.ok && rl.response) return rl.response;
+
   if (!employeeId) {
     return error("E_VALIDATION", "`employeeId` is required", 422);
   }
@@ -119,7 +126,7 @@ export async function POST(req: NextRequest) {
     (p) => p.employeeId === employeeId && p.stage === stage && p.createdAt.slice(0, 10) === dayKey,
   );
   if (existing) {
-    return success(
+    const res = success(
       {
         pulseId: existing.id,
         duplicate: true,
@@ -128,6 +135,10 @@ export async function POST(req: NextRequest) {
       },
       { servedFrom: "cache", latencyMs: Date.now() - start },
     );
+    res.headers.set("X-RateLimit-Remaining", String(rl.result.remaining));
+    res.headers.set("X-RateLimit-Reset", String(Math.ceil(rl.result.resetAt / 1000)));
+    res.headers.set("X-RateLimit-Limit", String(RATE_LIMITS.pulse.limit));
+    return res;
   }
 
   const now = engineNow();
@@ -163,7 +174,7 @@ export async function POST(req: NextRequest) {
   // The employee sees the effect straight away, including which family fed it.
   const recomputed = assess(employee, resolveAsOf(engineNow()));
 
-  return success(
+  const res = success(
     {
       ...newPulse,
       effect: {
@@ -179,4 +190,8 @@ export async function POST(req: NextRequest) {
       latencyMs: Date.now() - start,
     },
   );
+  res.headers.set("X-RateLimit-Remaining", String(rl.result.remaining));
+  res.headers.set("X-RateLimit-Reset", String(Math.ceil(rl.result.resetAt / 1000)));
+  res.headers.set("X-RateLimit-Limit", String(RATE_LIMITS.pulse.limit));
+  return res;
 }

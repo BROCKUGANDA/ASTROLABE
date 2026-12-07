@@ -168,6 +168,7 @@
     font-feature-settings: "ss01", "cv11", "tnum";
     line-height: 1.6;
     overflow-x: hidden;
+    overflow-wrap: break-word;
   }
   /* Numeric tabular */
   .tabular {
@@ -242,13 +243,17 @@
     pointer-events: none;
     border-radius: inherit;
   }
-  /* On hover: outer teal glow + hairline shifts slightly teal */
-  .ast-card:hover {
-    border-color: rgba(22, 154, 165, 0.35);
-    box-shadow:
-      0 0 0 1px rgba(22, 154, 165, 0.1),
-      0 6px 18px rgba(0, 0, 0, 0.22),
-      0 0 24px rgba(22, 154, 165, 0.06);
+  /* On hover: outer teal glow + hairline shifts slightly teal.
+     Gated on a hover-capable pointer: on touch screens :hover sticks after a
+     tap and the card stays lit until something else is tapped. */
+  @media (hover: hover) and (pointer: fine) {
+    .ast-card:hover {
+      border-color: rgba(22, 154, 165, 0.35);
+      box-shadow:
+        0 0 0 1px rgba(22, 154, 165, 0.1),
+        0 6px 18px rgba(0, 0, 0, 0.22),
+        0 0 24px rgba(22, 154, 165, 0.06);
+    }
   }
 
   /* Frosted-glass variant — use over imagery or behind other surfaces.
@@ -274,12 +279,14 @@
     pointer-events: none;
     border-radius: inherit;
   }
-  .ast-card-glass:hover {
-    border-color: rgba(22, 154, 165, 0.4);
-    box-shadow:
-      0 0 0 1px rgba(22, 154, 165, 0.12),
-      0 6px 18px rgba(0, 0, 0, 0.22),
-      0 0 28px rgba(22, 154, 165, 0.08);
+  @media (hover: hover) and (pointer: fine) {
+    .ast-card-glass:hover {
+      border-color: rgba(22, 154, 165, 0.4);
+      box-shadow:
+        0 0 0 1px rgba(22, 154, 165, 0.12),
+        0 6px 18px rgba(0, 0, 0, 0.22),
+        0 0 28px rgba(22, 154, 165, 0.08);
+    }
   }
   .ast-card-2 {
     background: var(--surface-2);
@@ -460,6 +467,113 @@
 }
 
 /* ============================================================
+   RESPONSIVE, TOUCH & CROSS-BROWSER HARDENING
+
+   Phone, tablet and desktop share one stylesheet. These rules cover the
+   places where the same markup behaves differently per device or engine:
+   notches, sticky headers under overflow, iOS input zoom, sticky :hover,
+   and CSS features an older engine may not support.
+   ============================================================ */
+
+/* Notched phones / rounded corners. The viewport opts into cover (layout.tsx),
+   so the shell must keep its content out of the cutout. */
+.ast-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.ast-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.ast-float-safe {
+  right: calc(1.5rem + env(safe-area-inset-right, 0px));
+  bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* `overflow-x: hidden` on the body turns it into a scroll container and breaks
+   `position: sticky` headers in older WebKit. `clip` keeps the clipping without
+   that side effect; engines without it keep the `hidden` fallback above. */
+@supports (overflow: clip) {
+  body {
+    overflow-x: clip;
+  }
+}
+
+/* Touch: drop the 300ms double-tap delay, the grey tap flash, and the
+   long-press text-selection halo on controls. Pinch-zoom still works. */
+a,
+button,
+[role="button"],
+input,
+select,
+textarea,
+label {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Horizontal rails (tabs, role switcher, tables): momentum scrolling on iOS,
+   no scroll chaining into the page, and no visible scrollbar on touch. */
+.ast-scroll-x {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+@media (pointer: coarse) {
+  .ast-scroll-x {
+    scrollbar-width: none;
+  }
+  .ast-scroll-x::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* iOS Safari zooms into any focused field whose text is under 16px, which
+   leaves the page scrolled sideways after the keyboard closes. Keep the
+   compact type on pointer devices; enforce the readable size on touch
+   (phones AND tablets) where the zoom happens. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
+      [type="file"]
+    ),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Fallback for engines without gradient text: readable flat colour instead of
+   transparent-on-nothing. */
+@supports not ((background-clip: text) or (-webkit-background-clip: text)) {
+  .ast-brass {
+    background: none;
+    color: var(--accent-400);
+  }
+  .ast-horizon-text {
+    background: none;
+    color: var(--brand-400);
+  }
+}
+
+/* Glass without backdrop-filter is just a translucent fill: make it opaque
+   enough to carry text. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ast-card-glass {
+    background: var(--surface-1);
+  }
+}
+
+/* Windows High Contrast / forced colours: borders and status shapes carry the
+   meaning, so keep them visible when the palette is replaced. */
+@media (forced-colors: active) {
+  .ast-card,
+  .ast-card-glass,
+  .ast-card-2 {
+    border: 1px solid CanvasText;
+  }
+  .ast-dot {
+    forced-color-adjust: none;
+  }
+}
+
+/* ============================================================
    MOTION — prefers-reduced-motion
    ============================================================ */
 @media (prefers-reduced-motion: reduce) {
@@ -481,6 +595,50 @@
 }
 .projector body {
   font-size: 20px;
+}
+
+/* ============================================================
+   LAYOUT METRICS + MOBILE NAVIGATION
+   Shared numbers for the phone shell. Touch, safe-area and input-zoom
+   rules live in the hardening block above; component sizing stays in
+   Tailwind classes.
+   ============================================================ */
+
+:root {
+  /* Height of the sticky header. These are the no-JS fallbacks; the app
+     re-publishes the measured height on the same property (see page.tsx)
+     because the header also grows with the degraded-mode banner. Screens
+     that pin a rail or progress bar under it read this value. */
+  --app-header-h: calc(177px + env(safe-area-inset-top, 0px));
+  --bottom-nav-h: 0px;
+}
+
+@media (max-width: 1023px) {
+  :root {
+    --app-header-h: calc(188px + env(safe-area-inset-top, 0px));
+  }
+}
+
+@media (max-width: 767px) {
+  :root {
+    /* 2px stripe + 56px brand row + 48px console/scenario bar */
+    --app-header-h: calc(108px + env(safe-area-inset-top, 0px));
+    --bottom-nav-h: calc(58px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Bottom navigation (employee workspace, phones only). */
+.ast-bottomnav {
+  background: var(--surface-1);
+  border-top: 1px solid var(--border);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+@supports (background: color-mix(in srgb, red 50%, transparent)) {
+  .ast-bottomnav {
+    background: color-mix(in srgb, var(--surface-1) 92%, transparent);
+  }
 }
 
 /* ============================================================
@@ -587,6 +745,11 @@
 
   /* Hard-hide any element marked `.no-print` — buttons, toggles, etc. */
   .no-print {
+    display: none !important;
+  }
+
+  /* The mobile navigation is chrome, not content. */
+  .ast-bottomnav {
     display: none !important;
   }
 

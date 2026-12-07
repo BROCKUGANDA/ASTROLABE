@@ -39,6 +39,12 @@ import {
   type StoredEscalation,
 } from "../../src/lib/escalations/store";
 import { persistRequest } from "../../src/lib/requests/ledger";
+import { clearExecutionForTesting, enqueueJob, jobById } from "../../src/lib/execution/queue";
+import {
+  clearMobilityCasesForTesting,
+  createMobilityCase,
+  mobilityCaseById,
+} from "../../src/lib/mobility/cases";
 import {
   packStepsOriginal,
   steps as liveSteps,
@@ -62,6 +68,8 @@ beforeEach(() => {
   clearWorkflows();
   clearPolicies();
   clearEscalations();
+  clearExecutionForTesting();
+  clearMobilityCasesForTesting();
 });
 
 afterEach(() => {
@@ -71,6 +79,8 @@ afterEach(() => {
   clearWorkflows();
   clearPolicies();
   clearEscalations();
+  clearExecutionForTesting();
+  clearMobilityCasesForTesting();
 });
 
 describe("durable write-through + boot rehydrate (simulated restart)", () => {
@@ -137,6 +147,24 @@ describe("durable write-through + boot rehydrate (simulated restart)", () => {
     });
     submitPolicy(pol.chunk.id, "OWNER-A");
 
+    const queuedJob = enqueueJob({
+      kind: "connector_sync",
+      target: "hris-primary",
+      idempotencyKey: "dur-exec-1",
+      now: new Date("2026-01-05T09:00:00Z"),
+    }).job;
+
+    const mobilityCase = createMobilityCase({
+      employeeId: "E-1042",
+      toRole: "Team Lead",
+      toDepartment: "Operations",
+      toLocation: "AUH",
+      targetDate: "2024-12-01",
+      reason: "Durability proof",
+      actor: { id: "HRBP-1", role: "hrbp" },
+      now: new Date("2024-10-19T10:00:00Z"),
+    });
+
     await flushDurable();
 
     // --- simulated restart: every in-memory store wiped ---
@@ -148,6 +176,10 @@ describe("durable write-through + boot rehydrate (simulated restart)", () => {
     expect(admittedEvents()).toEqual([]);
     expect(currentPublishedWorkflow()).toBeNull();
     expect(policyById("dur-policy-en")).toBeNull();
+    clearExecutionForTesting();
+    expect(jobById(queuedJob.id)).toBeNull();
+    clearMobilityCasesForTesting();
+    expect(mobilityCaseById(mobilityCase.id)).toBeNull();
 
     // --- boot rehydrate from the same backend ---
     const report = await rehydrateDurable();
@@ -158,6 +190,11 @@ describe("durable write-through + boot rehydrate (simulated restart)", () => {
     expect(report.deadLetterEvents).toBe(1);
     expect(report.publishedWorkflowId).toBe(wf.id);
     expect(report.policies).toBe(1);
+    expect(report.executionJobs).toBe(1);
+    expect(jobById(queuedJob.id)?.status).toBe("queued");
+    expect(report.mobilityCases).toBe(1);
+    expect(mobilityCaseById(mobilityCase.id)?.toRole).toBe("Team Lead");
+    expect(mobilityCaseById(mobilityCase.id)?.toLocation).toBe("AUH");
 
     expect(verifyChain().valid).toBe(true);
     expect(readAuditChain().map((r) => r.action)).toEqual(["test.boot", "test.read"]);

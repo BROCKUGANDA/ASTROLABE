@@ -163,6 +163,14 @@ export type Resource =
   | "admin.workflows"
   | "admin.policies"
   | "admin.events"
+  | "admin.execution"
+  | "mobility.cases.read"
+  | "mobility.cases.write"
+  | "employees.read"
+  | "search"
+  | "notifications.read"
+  | "notifications.write"
+  | "scenarios.read"
   | "admin";
 
 /**
@@ -195,6 +203,24 @@ export const PERMISSIONS: Record<Resource, ActorRole[]> = {
   "admin.workflows": ["admin", "judge"],
   "admin.policies": ["admin", "judge"],
   "admin.events": ["admin", "judge"],
+  // Running the queue and reconciling its dead-letter list is a platform
+  // operation, so it follows the same admin+judge gate as the other registries.
+  "admin.execution": ["admin", "judge"],
+  // Mobility cases: the employee reads their own, HRBP/manager read their
+  // scope, admin/judge read all. Writes are further limited per action in
+  // the route and the case engine (only HR approves, only owners close tasks).
+  "mobility.cases.read": ["employee", "hrbp", "manager", "service_owner", "admin", "judge"],
+  "mobility.cases.write": ["employee", "hrbp", "manager", "service_owner", "admin"],
+  // Employee-facing surfaces: the role may open the route, and the row-level
+  // check inside the route decides WHICH records it sees. Keeping them in the
+  // matrix means a new route cannot inherit access by accident.
+  "employees.read": ["employee", "hrbp", "manager", "service_owner", "admin", "judge"],
+  search: ["employee", "hrbp", "manager", "service_owner", "admin", "judge"],
+  "notifications.read": ["employee", "hrbp", "manager", "service_owner", "admin", "judge"],
+  "notifications.write": ["employee", "hrbp", "manager", "service_owner", "admin", "judge"],
+  // The seeded demonstration scenarios are judge-mode content, not employee
+  // content: the switcher describes hidden test cases and expected verdicts.
+  "scenarios.read": ["admin", "judge"],
   admin: ["admin", "judge"],
 };
 

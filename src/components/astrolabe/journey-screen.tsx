@@ -540,8 +540,10 @@ function StickyStageRail({ data, locale }: { data: JourneyMeData; locale: "en" |
 
   return (
     <motion.div
-      style={{ height: h }}
-      className="sticky top-0 z-30 transition-[height] duration-100"
+      // Pinned below the app header, not under it: `top-0` put this rail
+      // behind the sticky header, so the stage map disappeared on scroll.
+      style={{ height: h, top: "var(--app-header-h)" }}
+      className="sticky z-30 transition-[height] duration-100"
     >
       <div className="h-full ast-card rounded-none border-l-0 border-r-0 flex items-center px-3 sm:px-4 gap-2 overflow-x-auto">
         <ol className="flex items-center gap-1 sm:gap-2 min-w-0" aria-label="Stage rail">
@@ -1297,8 +1299,8 @@ function ScrollProgress({ data, locale }: { data: JourneyMeData; locale: "en" | 
   return (
     <div
       ref={containerRef}
-      className="sticky top-14 z-20"
-      style={{ background: "var(--surface-0)" }}
+      className="sticky z-20"
+      style={{ top: "calc(var(--app-header-h) + 48px)", background: "var(--surface-0)" }}
     >
       {/* Progress bar track */}
       <div className="relative h-[3px] w-full" style={{ background: "var(--surface-2)" }}>
@@ -1423,12 +1425,8 @@ export function JourneyScreen() {
   const hasEvents = events.length > 0 || (data?.steps.some((s) => s.startedAt) ?? false);
 
   return (
-    <div
-      dir={dir}
-      className="min-h-screen flex flex-col"
-      style={{ background: "var(--surface-0)" }}
-    >
-      <main className="flex-1 w-full max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+    <div dir={dir} className="min-h-dvh flex flex-col" style={{ background: "var(--surface-0)" }}>
+      <div className="flex-1 w-full max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
         {loading ? (
           <JourneySkeleton />
         ) : error ? (
@@ -1458,7 +1456,7 @@ export function JourneyScreen() {
             </>
           )
         ) : null}
-      </main>
+      </div>
     </div>
   );
 }

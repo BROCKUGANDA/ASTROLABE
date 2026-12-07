@@ -111,6 +111,12 @@ export const viewport: Viewport = {
   colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
+  // Draw under notches and rounded corners; the shell pads itself back with
+  // the safe-area helpers in globals.css.
+  viewportFit: "cover",
+  // Android: the on-screen keyboard resizes the layout instead of covering
+  // the field you are typing in.
+  interactiveWidget: "resizes-content",
 };
 
 /**

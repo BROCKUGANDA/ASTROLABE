@@ -49,6 +49,7 @@ import { useAppStore } from "@/lib/store/app-store";
 import { StatusChip, CitationChip } from "@/components/astrolabe/widgets";
 import { Tilt3D } from "@/components/astrolabe/micro-interactions";
 import { SlaRing } from "@/components/astrolabe/sla-ring";
+import { MobilityEmployeePanel } from "@/components/astrolabe/mobility-employee-panel";
 import { INTAKE_SCHEMAS, type IntakeSchema, type IntakeField } from "@/lib/actions/actions";
 import type { RequestType } from "@/lib/data/pack";
 import { owners as ALL_OWNERS, getOwner, NOW as PACK_NOW } from "@/lib/data/pack";
@@ -506,6 +507,10 @@ export function RequestsScreen() {
       )}
 
       {/* Layout: list (left col-7) + wizard (right col-5) */}
+      <div className="mb-4">
+        <MobilityEmployeePanel employeeId={currentEmployeeId} />
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* List */}
         <section
@@ -1192,72 +1197,221 @@ function RequestCard({
   );
 }
 
-/* ---------- Timeline (expandable) ---------- */
+/* ---------- Status history (real lifecycle log) ---------- */
+
+interface HistoryEvent {
+  id: string;
+  kind: string;
+  fromStatus: string | null;
+  occurredAt: string;
+  actorId: string;
+  actorLabel: string;
+  source: "pack" | "runtime";
+  note?: string;
+}
+
+interface HistoryPayload {
+  requestId: string;
+  status: string;
+  events: HistoryEvent[];
+  acknowledgement: { workingHours: number; wallHours: number } | null;
+  resolution: { workingHours: number; wallHours: number } | null;
+}
+
+/** Icon and copy for each kind of transition in the lifecycle log. */
+const HISTORY_STYLE: Record<
+  string,
+  { Icon: LucideIcon; en: string; ar: string; tone: string }
+> = {
+  submitted: { Icon: Send, en: "Submitted", ar: "تم الإرسال", tone: "var(--brand-400)" },
+  acknowledged: {
+    Icon: CheckCircle2,
+    en: "Acknowledged by the service owner",
+    ar: "تم الاستلام من مالك الخدمة",
+    tone: "var(--status-steady)",
+  },
+  in_progress: { Icon: CircleDot, en: "Work started", ar: "بدأ العمل", tone: "var(--brand-400)" },
+  waiting_employee: {
+    Icon: Hourglass,
+    en: "Waiting on the employee",
+    ar: "بانتظار الموظف",
+    tone: "var(--accent-500)",
+  },
+  returned: {
+    Icon: RotateCcw,
+    en: "Returned for clarification",
+    ar: "أُرجعت للتوضيح",
+    tone: "var(--status-friction)",
+  },
+  reassigned: {
+    Icon: Users,
+    en: "Reassigned",
+    ar: "أُعيد التعيين",
+    tone: "var(--status-watch)",
+  },
+  resolved: { Icon: Check, en: "Resolved", ar: "تم الحل", tone: "var(--status-steady)" },
+  closed: { Icon: Ban, en: "Closed", ar: "أُغلقت", tone: "var(--text-mid)" },
+  reopened: {
+    Icon: CornerUpLeft,
+    en: "Reopened",
+    ar: "أُعيد فتحها",
+    tone: "var(--status-watch)",
+  },
+  cancelled: { Icon: X, en: "Cancelled", ar: "أُلغيت", tone: "var(--text-mid)" },
+};
 
 function RequestTimeline({ req, locale }: { req: ServiceRequest; locale: "en" | "ar" }) {
-  // Build a minimal deterministic timeline from request metadata.
-  // Real events would come from a separate endpoint; this is a prototype view.
-  const events: { ts: string; labelEn: string; labelAr: string; icon: LucideIcon }[] = [
-    {
-      ts: req.openedAt,
-      labelEn: `Request opened · assigned to ${namedAssignee(req.assignee)?.name ?? req.assignee}`,
-      labelAr: `فُتح الطلب · عُيّن إلى ${namedAssignee(req.assignee)?.name ?? req.assignee}`,
-      icon: Send,
-    },
-  ];
-  if (req.reassignCount > 0) {
-    events.push({
-      ts: req.openedAt,
-      labelEn: `Reassigned ${req.reassignCount}× within the owning team`,
-      labelAr: `أُعيد تعيينها ${req.reassignCount}× داخل الفريق المالك`,
-      icon: CircleDot,
-    });
-  }
-  if (req.returnCount > 0) {
-    events.push({
-      ts: req.openedAt,
-      labelEn: `Returned ${req.returnCount}× for clarification`,
-      labelAr: `أُرجعت ${req.returnCount}× للتوضيح`,
-      icon: RotateCcw,
-    });
-  }
+  const [events, setEvents] = useState<HistoryEvent[] | null>(null);
+  const [latencies, setLatencies] = useState<{
+    acknowledgement: HistoryPayload["acknowledgement"];
+    resolution: HistoryPayload["resolution"];
+  }>({ acknowledgement: null, resolution: null });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/v1/requests/${encodeURIComponent(req.id)}/history`);
+      const json: ApiEnvelope<HistoryPayload> = await res.json();
+      if (!json.ok || !json.data) {
+        throw new Error(json.error?.message ?? "Failed to load the status history");
+      }
+      setEvents(json.data.events);
+      setLatencies({
+        acknowledgement: json.data.acknowledgement,
+        resolution: json.data.resolution,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unknown error");
+    } finally {
+      setLoading(false);
+    }
+  }, [req.id]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
   return (
     <div>
       <h4
         className="text-[11px] font-semibold uppercase tracking-[0.12em] mb-2"
         style={{ color: "var(--text-lo)" }}
       >
-        {locale === "ar" ? "الجدول الزمني" : "Timeline"}
+        {locale === "ar" ? "سجل الحالة" : "Status history"}
       </h4>
-      <ol className="space-y-2">
-        {events.map((ev, i) => {
-          const Icon = ev.icon;
-          return (
-            <li key={i} className="flex items-start gap-2.5">
-              <div
-                className="flex items-center justify-center w-6 h-6 rounded-full shrink-0 mt-0.5"
-                style={{
-                  background: "var(--surface-2)",
-                  color: "var(--brand-400)",
-                }}
-              >
-                <Icon className="w-3 h-3" strokeWidth={1.75} />
-              </div>
-              <div className="min-w-0">
-                <p className="text-[12px]" style={{ color: "var(--text-mid)" }}>
-                  {locale === "ar" ? ev.labelAr : ev.labelEn}
-                </p>
-                <p className="text-[10px] tabular mt-0.5" style={{ color: "var(--text-lo)" }}>
-                  {format(new Date(ev.ts), "EEEE d MMM yyyy · HH:mm")}
-                </p>
-              </div>
-            </li>
-          );
-        })}
-      </ol>
+
+      {loading && (
+        <div className="space-y-2" aria-hidden="true">
+          {[0, 1, 2].map((i) => (
+            <div
+              key={i}
+              className="h-8 rounded-lg"
+              style={{ background: "var(--surface-2)", opacity: 0.6 }}
+            />
+          ))}
+        </div>
+      )}
+
+      {!loading && error && (
+        <div
+          className="flex items-center justify-between gap-3 rounded-[10px] px-3 py-2"
+          style={{
+            background: "rgba(220,38,38,0.06)",
+            border: "1px solid rgba(220,38,38,0.25)",
+          }}
+        >
+          <p className="text-[11px]" style={{ color: "var(--status-friction)" }}>
+            {locale === "ar"
+              ? "تعذّر تحميل سجل الحالة."
+              : "The status history could not be loaded."}
+          </p>
+          <button
+            type="button"
+            onClick={load}
+            className="ast-focus text-[11px] font-medium underline"
+            style={{ color: "var(--brand-400)" }}
+          >
+            {locale === "ar" ? "إعادة المحاولة" : "Retry"}
+          </button>
+        </div>
+      )}
+
+      {!loading && !error && events && events.length === 0 && (
+        <p className="text-[11px]" style={{ color: "var(--text-lo)" }}>
+          {locale === "ar"
+            ? "لا يوجد سجل بعد — سيُسجَّل أول تحوّل هنا."
+            : "No history yet — the first transition will be recorded here."}
+        </p>
+      )}
+
+      {!loading && !error && events && events.length > 0 && (
+        <>
+          <ol className="space-y-2">
+            {events.map((ev) => {
+              const style = HISTORY_STYLE[ev.kind] ?? {
+                Icon: CircleDot,
+                en: ev.kind.replace(/_/g, " "),
+                ar: ev.kind.replace(/_/g, " "),
+                tone: "var(--text-mid)",
+              };
+              const Icon = style.Icon;
+              return (
+                <li key={ev.id} className="flex items-start gap-2.5">
+                  <div
+                    className="flex items-center justify-center w-6 h-6 rounded-full shrink-0 mt-0.5"
+                    style={{ background: "var(--surface-2)", color: style.tone }}
+                  >
+                    <Icon className="w-3 h-3" strokeWidth={1.75} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[12px]" style={{ color: "var(--text-mid)" }}>
+                      {locale === "ar" ? style.ar : style.en}
+                      <span style={{ color: "var(--text-lo)" }}> · {ev.actorLabel}</span>
+                    </p>
+                    {ev.note && (
+                      <p className="text-[11px] mt-0.5" style={{ color: "var(--text-lo)" }}>
+                        “{ev.note}”
+                      </p>
+                    )}
+                    <p className="text-[10px] tabular mt-0.5" style={{ color: "var(--text-lo)" }}>
+                      {format(new Date(ev.occurredAt), "EEEE d MMM yyyy · HH:mm")}
+                    </p>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+
+          {(latencies.acknowledgement || latencies.resolution) && (
+            <div
+              className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] tabular"
+              style={{ color: "var(--text-lo)" }}
+            >
+              {latencies.acknowledgement && (
+                <span>
+                  {locale === "ar"
+                    ? `وقت الاستلام: ${latencies.acknowledgement.workingHours} ساعة عمل`
+                    : `Acknowledged in ${latencies.acknowledgement.workingHours} working hours`}
+                </span>
+              )}
+              {latencies.resolution && (
+                <span>
+                  {locale === "ar"
+                    ? `وقت الحل: ${latencies.resolution.workingHours} ساعة عمل`
+                    : `Resolved in ${latencies.resolution.workingHours} working hours`}
+                </span>
+              )}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
+
 
 /* ---------- Journey context attached (expandable) ---------- */
 

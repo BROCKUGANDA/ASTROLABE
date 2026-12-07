@@ -1,0 +1,225 @@
+# ASTROLABE delivery pipeline: verify → version → stage → promote → record.
+#
+# One green push to main carries itself toward production:
+#   1. verify    reuses ci.yml (typecheck, lint, tests, backtest, build, scan, smoke)
+#   2. version   reads conventional commits since the last tag, cuts the next
+#                semver tag and the GitHub Release (scripts/version-next.ts)
+#   3. stage     deploys the tag to the STAGING slot on the VPS (container
+#                astrolabe-staging, 127.0.0.1:3101, its own data dir) and runs
+#                the smoke suite over loopback HTTP. Automatic.
+#   4. promote   deploys the same image to PRODUCTION. This job targets the
+#                `production` GitHub Environment, so its protection rules
+#                (required reviewers, wait timer, branch restriction) are the
+#                promotion gate. With no rules it runs automatically.
+#   5. record    marks the production deployment successful for that tag.
+#
+# The two environments are isolated by container, port and data directory on
+# one host (scripts/deploy-vps.sh). Staging is never publicly routed; production
+# is smoke-tested through the public edge. A failed staging smoke stops the
+# promotion; a failed production smoke rolls the previous container back.
+#
+# Promotion is also available by hand (workflow_dispatch):
+#   - tag: an existing vX.Y.Z to promote (rollback or re-promote); empty = cut
+#     a new version from the commits, exactly like a push.
+#   - skip_staging: go straight to production (rollback); requires tag.
+#   - dry_run: verify and print what would deploy without touching the VPS.
+#
+# A push with no feat/fix/perf/breaking commit (docs, chore, tests) stops after
+# verify: no tag, no deploy. Tags pushed by this workflow use GITHUB_TOKEN,
+# which GitHub does not let trigger other workflows, so deploy happens here
+# rather than in docker-publish.yml / release.yml. Those stay for manually
+# pushed tags.
+#
+# It runs on the same self-hosted runner as CI (the VPS itself): this account
+# has no GitHub-hosted runner minutes.
+
+name: Pipeline
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Force a release kind instead of reading the commits
+        type: choice
+        default: auto
+        options: [auto, patch, minor, major]
+      tag:
+        description: Existing tag to promote (skips versioning; empty = cut a new one)
+        type: string
+        required: false
+      skip_staging:
+        description: Go straight to production (rollback); requires a tag
+        type: boolean
+        default: false
+      dry_run:
+        description: Verify and print the target tag without deploying
+        type: boolean
+        default: false
+
+concurrency:
+  # Never cancel a deploy halfway through a container swap: queue instead.
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  deployments: write
+
+env:
+  PUBLIC_URL: https://astrolabe.svalley.tech
+
+jobs:
+  verify:
+    name: verify
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    name: version · tag · release
+    # A manual promotion of an existing tag does not cut a new version.
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.tag == '' }}
+    needs: verify
+    runs-on: [self-hosted, astrolabe]
+    timeout-minutes: 15
+    outputs:
+      released: ${{ steps.release.outputs.released }}
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Checkout (full history and tags)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Cut the next version from the commits
+        id: release
+        env:
+          FORCE_BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          git config user.name "astrolabe-release"
+          git config user.email "release@astrolabe.local"
+          if [ -n "${FORCE_BUMP:-}" ] && [ "$FORCE_BUMP" != "auto" ]; then
+            bun run scripts/version-next.ts --apply "--$FORCE_BUMP"
+          else
+            bun run scripts/version-next.ts --apply
+          fi
+
+      - name: Push the tag
+        if: steps.release.outputs.released == 'true'
+        run: git push origin "${{ steps.release.outputs.tag }}"
+
+      - name: Create the GitHub Release
+        if: steps.release.outputs.released == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "${{ steps.release.outputs.tag }}" \
+            --title "ASTROLABE ${{ steps.release.outputs.version }}" \
+            --generate-notes \
+            --verify-tag
+
+  stage:
+    name: stage (staging slot)
+    needs: [verify, version]
+    # Runs when a version was cut, or when a tag is being promoted by hand,
+    # unless the operator explicitly skips staging for a rollback.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.version.outputs.released == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) && inputs.skip_staging != true }}
+    runs-on: [self-hosted, astrolabe]
+    timeout-minutes: 60
+    environment:
+      name: staging
+    outputs:
+      tag: ${{ steps.deploy.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Deploy to staging (build · swap · smoke · rollback on failure)
+        id: deploy
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          VERSION_TAG: ${{ needs.version.outputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$VERSION_TAG}"
+          if [ -z "$tag" ]; then
+            echo "no tag to deploy" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            echo "dry run: would deploy $tag to staging (127.0.0.1:3101)"
+            exit 0
+          fi
+          DEPLOY_ENV=staging bash scripts/deploy-vps.sh "$tag"
+
+  promote:
+    name: promote (production)
+    needs: [verify, version, stage]
+    # Production is the gated promotion: the `production` Environment's
+    # protection rules are the approval. A direct rollback skips staging.
+    if: ${{ !cancelled() && inputs.dry_run != true && (needs.stage.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.skip_staging == true && inputs.tag != '')) }}
+    runs-on: [self-hosted, astrolabe]
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: https://astrolabe.svalley.tech
+    outputs:
+      tag: ${{ steps.deploy.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Deploy to production (same image · swap · public smoke · rollback)
+        id: deploy
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          STAGED_TAG: ${{ needs.stage.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$STAGED_TAG}"
+          if [ -z "$tag" ]; then
+            echo "no tag to promote" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          DEPLOY_ENV=production bash scripts/deploy-vps.sh "$tag"
+
+  record:
+    name: record deployment
+    needs: promote
+    if: ${{ !cancelled() && needs.promote.result == 'success' }}
+    runs-on: [self-hosted, astrolabe]
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Record the production deployment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.promote.outputs.tag }}
+          PUBLIC_URL: ${{ env.PUBLIC_URL }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          # --input, not -f: auto_merge must be a JSON boolean and
+          # required_contexts an array, or the API answers 422.
+          deployment="$(printf '{"ref":"%s","environment":"production","auto_merge":false,"required_contexts":[],"task":"deploy","production_environment":true}' "$sha" \
+            | gh api -X POST "repos/${{ github.repository }}/deployments" --input - --jq .id)"
+          printf '{"state":"success","environment":"production","environment_url":"%s","log_url":"https://github.com/%s/actions","description":"%s verified on staging, deployed and smoke-tested; promoted."}' \
+            "$PUBLIC_URL" "${{ github.repository }}" "$TAG" \
+            | gh api -X POST "repos/${{ github.repository }}/deployments/$deployment/statuses" --input -

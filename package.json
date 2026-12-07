@@ -22,7 +22,8 @@
     "audit": "bun run scripts/audit-gate.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"tests/**/*.ts\" \"scripts/**/*.{ts,mjs}\" \"*.json\" \".github/workflows/*.yml\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"tests/**/*.ts\" \"scripts/**/*.{ts,mjs}\" \"*.json\" \".github/workflows/*.yml\"",
-    "capture:frames": "bun run scripts/capture-demo-frames.ts"
+    "capture:frames": "bun run scripts/capture-demo-frames.ts",
+    "version:next": "bun run scripts/version-next.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

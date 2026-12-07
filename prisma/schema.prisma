@@ -38,7 +38,7 @@ model Post {
 // "postgresql" and point DATABASE_URL at the server, then `prisma db push`.
 model DurableRecord {
   id        String   @id @default(cuid())
-  // audit | event_admitted | event_deadletter | workflow | policy | meta
+  // audit | event_admitted | event_deadletter | workflow | policy | meta | execution_job
   table     String
   recordKey String
   payload   String

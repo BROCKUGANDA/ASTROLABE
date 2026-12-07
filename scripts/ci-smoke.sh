@@ -4,6 +4,12 @@
 #
 #   bash scripts/ci-smoke.sh                 # starts `bun run start`, tests it, stops it
 #   bash scripts/ci-smoke.sh http://host:3200  # test an already-running server
+#
+#   SMOKE_INSECURE_HTTP=1 bash scripts/ci-smoke.sh http://127.0.0.1:3101
+#     Staging runs the production image on a loopback HTTP port. The session
+#     cookie is correctly Secure, so curl will not replay it over http; the
+#     authenticated checks send the same token as an explicit Cookie header.
+#     Only the transport is relaxed, never an authorization assertion.
 set -uo pipefail
 
 BASE="${1:-}"
@@ -74,6 +80,18 @@ SIGNIN=$(curl -s -A "$BROWSER_UA" -c "$CJ" -o /tmp/signin.json -w '%{http_code}'
 [ "$SIGNIN" = "200" ] || fail "sign-in returned $SIGNIN"
 grep -q 'astrolabe_session' "$CJ" || fail "sign-in set no session cookie"
 
+# How the authenticated checks present the session. Over HTTPS (production)
+# the cookie jar does it. On the staging loopback over HTTP the cookie is
+# Secure by design, so curl would refuse to send it; we send the same token
+# explicitly instead. This changes the transport, not what is asserted.
+AUTH_ARGS=(-b "$CJ")
+if [ "${SMOKE_INSECURE_HTTP:-0}" = "1" ]; then
+  TOKEN=$(awk '$6 == "astrolabe_session" { print $7 }' "$CJ")
+  [ -n "$TOKEN" ] || fail "sign-in set no astrolabe_session value to replay"
+  AUTH_ARGS=(-H "Cookie: astrolabe_session=$TOKEN")
+  echo "staging over http: replaying the Secure session cookie as an explicit header."
+fi
+
 # 5b. The same sign-in AS A BROWSER SENDS IT — with an Origin header. The
 #     standalone server reports nextUrl.host as its bind address, which once
 #     made every genuine same-origin POST refuse as "cross-origin" while this
@@ -91,17 +109,17 @@ XORIGIN=$(curl -s -o /dev/null -w '%{http_code}' -A "$BROWSER_UA" -X POST \
 echo "origin gate: same-origin write with Origin accepted, cross-origin refused."
 
 # 6. With that session the employee gets their own verdict.
-ME=$(curl -s -b "$CJ" "$BASE/api/v1/journey/me")
+ME=$(curl -s "${AUTH_ARGS[@]}" "$BASE/api/v1/journey/me")
 echo "$ME" | grep -q '"ok":true' || fail "journey/me rejected a valid session"
 echo "$ME" | grep -qE '"band":"(steady|watch|friction|blocked)"' || fail "no band in the journey payload"
 echo "session: journey/me served a band for E-1042."
 
 # 7. Privacy boundaries hold in the built server, not just in tests.
-FORBID=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" "$BASE/api/v1/manager/cohort")
+FORBID=$(curl -s -o /dev/null -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/manager/cohort")
 [ "$FORBID" = "403" ] || fail "employee read the manager cohort (got $FORBID, wanted 403)"
-SNOOP=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" "$BASE/api/v1/me/data?employeeId=E-1047")
+SNOOP=$(curl -s -o /dev/null -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/me/data?employeeId=E-1047")
 [ "$SNOOP" = "403" ] || fail "employee read another employee's subject-access file (got $SNOOP)"
-QUEUE=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" "$BASE/api/v1/hrbp/queue")
+QUEUE=$(curl -s -o /dev/null -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/hrbp/queue")
 [ "$QUEUE" = "403" ] || fail "employee read the HRBP queue (got $QUEUE)"
 echo "authority: manager cohort, cross-employee SAR and HRBP queue all refused."
 

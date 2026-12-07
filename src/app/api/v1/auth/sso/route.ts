@@ -127,6 +127,8 @@ export async function POST(req: NextRequest) {
           ? Number(claims.iat) || null
           : null,
     assertionId: stringClaim(claims, "jti", "id", "assertionId", "AssertionID"),
+    amr: stringArrayClaim(claims, "amr"),
+    acr: stringClaim(claims, "acr"),
   };
 
   // 4. Map groups → role and scope (same rules as the synthetic sign-in).
@@ -156,7 +158,12 @@ export async function POST(req: NextRequest) {
       purpose: result.reason,
     });
     const status = result.reason === "replay" ? 409 : 403;
-    return error("E_FORBIDDEN", `Sign-in refused: ${result.reason}.`, status);
+    return error("E_FORBIDDEN", `Sign-in refused: ${result.reason}.`, status, {
+      hint:
+        result.reason === "mfa_required"
+          ? "Admin and judge roles require an MFA-authenticated assertion (amr/acr) from the IdP."
+          : undefined,
+    });
   }
 
   const { session, role, mappedFrom } = result;

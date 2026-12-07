@@ -29,8 +29,10 @@ import {
   type Owner,
   type RequestType,
 } from "@/lib/data/pack";
+import { persistRecord } from "@/lib/persistence/durable";
+import { engineNow } from "@/lib/engine/clock";
 
-export const OWNER_DIRECTORY_VERSION = "owner-directory-1.1.0";
+export const OWNER_DIRECTORY_VERSION = "owner-directory-1.2.0";
 
 /** A routing slot: the named primary and the named human behind them. */
 export interface OwnerSlot {
@@ -38,6 +40,23 @@ export interface OwnerSlot {
   backup: string;
   /** Who actually answers, for the audit trail ("IT counter, Dubai"). */
   queue?: string;
+}
+
+/**
+ * A window in which a named person is not at their desk (flagship directive
+ * §7 — owner availability handling and backup routing).
+ *
+ * Availability is part of the directory, not a note in someone's inbox, so it
+ * is versioned, reviewed by a second human and rolled back with everything
+ * else. While a window is open, the primary's named backup covers the queue —
+ * and the resolution records both, so the trail says "Omar Farouk is away
+ * until 22 Oct; Fatima Al-Mansouri is covering" rather than quietly swapping
+ * a name.
+ */
+export interface AvailabilityWindow {
+  from: string;
+  to: string;
+  reason: string;
 }
 
 /** Rung 3 — the group that owns each request type when no queue matches. */
@@ -146,6 +165,29 @@ export const HRBP_ROTATION: Record<string, string> = {
 /** Rung 5 — who is told when no rung above resolves. */
 export const DUTY_CONTACT: OwnerSlot = { primary: "HRBP-1", backup: "HRBP-2" };
 
+/**
+ * Who is away, and when (flagship directive §7). This is configuration in the
+ * directory so it is reviewed and rolled back like every other change. The
+ * default ships one live absence and one planned one, so the cover behaviour
+ * is demonstrable without an administrator having to configure anything.
+ */
+export const OWNER_AVAILABILITY: Record<string, AvailabilityWindow[]> = {
+  "O-FAC-1": [
+    {
+      from: "2024-10-18T00:00:00Z",
+      to: "2024-10-22T00:00:00Z",
+      reason: "Annual leave",
+    },
+  ],
+  "O-PAY-1": [
+    {
+      from: "2024-10-21T00:00:00Z",
+      to: "2024-10-24T00:00:00Z",
+      reason: "Planned leave — cover confirmed",
+    },
+  ],
+};
+
 /** The shape a resolver reads, so a test can hand in a hole-ridden copy. */
 export interface OwnerDirectory {
   version: string;
@@ -155,6 +197,8 @@ export interface OwnerDirectory {
   hrbpRotation: Record<string, string>;
   /** null models a directory with no duty rota at all — the true terminal case. */
   dutyContact: OwnerSlot | null;
+  /** Windows in which a named person is away. Absent means everybody is at their desk. */
+  availability?: Record<string, AvailabilityWindow[]>;
 }
 
 export const DEFAULT_DIRECTORY: OwnerDirectory = {
@@ -164,7 +208,81 @@ export const DEFAULT_DIRECTORY: OwnerDirectory = {
   locationQueues: LOCATION_QUEUES,
   hrbpRotation: HRBP_ROTATION,
   dutyContact: DUTY_CONTACT,
+  availability: OWNER_AVAILABILITY,
 };
+
+/**
+ * Is this person at their desk at this instant?
+ *
+ * A window with no `to` is open-ended — an absence that started and has no
+ * published end. The answer carries the covering human so the caller can
+ * route the work and explain the route at the same time.
+ */
+export interface AvailabilityStatus {
+  ownerId: string;
+  available: boolean;
+  /** When the current absence ends, when it is known. */
+  until: string | null;
+  reason: string | null;
+  /** The window that applies, when one does. */
+  window: AvailabilityWindow | null;
+}
+
+export function ownerAvailability(
+  directory: OwnerDirectory,
+  ownerId: string | null | undefined,
+  at: Date = engineNow(),
+): AvailabilityStatus {
+  const base: AvailabilityStatus = {
+    ownerId: ownerId ?? "",
+    available: true,
+    until: null,
+    reason: null,
+    window: null,
+  };
+  if (!ownerId) return base;
+  const windows = directory.availability?.[ownerId] ?? [];
+  const stamp = at.getTime();
+  for (const window of windows) {
+    const from = new Date(window.from).getTime();
+    const to = window.to ? new Date(window.to).getTime() : Number.POSITIVE_INFINITY;
+    if (stamp >= from && stamp < to) {
+      return {
+        ownerId,
+        available: false,
+        until: window.to || null,
+        reason: window.reason,
+        window,
+      };
+    }
+  }
+  return base;
+}
+
+/** Every owner with a recorded absence, for the service directory's view. */
+export function availabilityRows(
+  directory: OwnerDirectory = activeDirectory(),
+  at: Date = engineNow(),
+): {
+  ownerId: string;
+  name: string;
+  available: boolean;
+  until: string | null;
+  reason: string | null;
+  window: AvailabilityWindow | null;
+}[] {
+  return Object.entries(directory.availability ?? {}).map(([ownerId, windows]) => {
+    const status = ownerAvailability(directory, ownerId, at);
+    return {
+      ownerId,
+      name: personById(ownerId)?.name ?? ownerId,
+      available: status.available,
+      until: status.until,
+      reason: status.reason,
+      window: status.window ?? windows[0] ?? null,
+    };
+  });
+}
 
 export function queueKey(type: RequestType, location: Location | string): string {
   return `${type}:${location}`;
@@ -225,6 +343,17 @@ export interface OwnerResolution {
   fallbackUsed: boolean;
   queueLabel?: string;
   directoryVersion: string;
+  /**
+   * Set when the slot's primary is away and a backup is covering. The
+   * resolution names both humans: accountability stays with the primary, the
+   * work goes to the cover.
+   */
+  cover?: {
+    primaryId: string;
+    coveringId: string | null;
+    until: string | null;
+    reason: string | null;
+  };
   noOwner?: NoOwnerInfo;
 }
 
@@ -242,27 +371,81 @@ export function resolveOwnerFromDirectory(
     directory?: OwnerDirectory;
     /** Explicit location — the intake form's delivery-location / site answer. */
     location?: Location | string;
+    /** The instant the availability of an owner is judged at. */
+    asOf?: Date;
   } = {},
 ): OwnerResolution {
-  const directory = options.directory ?? DEFAULT_DIRECTORY;
+  const directory = options.directory ?? activeDirectory();
   const location = (options.location ?? employee.location) as Location | string;
   const path: string[] = [`directory:${directory.version}`];
+  const asOf = options.asOf ?? engineNow();
+
+  /**
+   * Choose the human for a slot, honouring availability. The primary keeps
+   * accountability; when they are away the named backup covers, and the path
+   * says so. When nobody can cover, the primary still gets the work — an
+   * absent owner is a slow owner, not an unroutable one.
+   */
+  const choose = (
+    slot: OwnerSlot | undefined,
+  ): {
+    owner: Owner | null;
+    backup: Owner | null;
+    cover?: OwnerResolution["cover"];
+    queueLabel?: string;
+  } | null => {
+    if (!slot) return null;
+    const { owner, backup } = slotPeople(slot);
+    if (!owner) return null;
+    const status = ownerAvailability(directory, owner.id, asOf);
+    if (status.available) {
+      return { owner, backup, queueLabel: slot.queue };
+    }
+    const backupStatus = backup ? ownerAvailability(directory, backup.id, asOf) : null;
+    if (backup && backupStatus?.available) {
+      path.push(`availability_cover:${owner.id}→${backup.id}(${status.reason ?? "away"})`);
+      return {
+        owner: backup,
+        backup: owner,
+        cover: {
+          primaryId: owner.id,
+          coveringId: backup.id,
+          until: status.until,
+          reason: status.reason,
+        },
+        queueLabel: slot.queue,
+      };
+    }
+    path.push(`availability_uncovered:${owner.id}(${status.reason ?? "away"})`);
+    return {
+      owner,
+      backup,
+      cover: {
+        primaryId: owner.id,
+        coveringId: null,
+        until: status.until,
+        reason: status.reason,
+      },
+      queueLabel: slot.queue,
+    };
+  };
 
   // Rung 1 — a step with a standing named owner.
   const stepKey = options.stepKey ?? null;
   const stepSlot = stepKey ? directory.stepOwners[stepKey] : undefined;
   if (stepSlot) {
-    const { owner, backup } = slotPeople(stepSlot);
-    if (owner) {
-      path.push(`1_step_owner:${stepKey}→${owner.id}`);
+    const chosen = choose(stepSlot);
+    if (chosen?.owner) {
+      path.push(`1_step_owner:${stepKey}→${chosen.owner.id}`);
       return {
-        owner,
-        backup,
+        owner: chosen.owner,
+        backup: chosen.backup,
         path,
         rung: "step_owner",
         fallbackUsed: false,
-        queueLabel: stepSlot.queue,
+        queueLabel: chosen.queueLabel,
         directoryVersion: directory.version,
+        cover: chosen.cover,
       };
     }
     path.push(`1_step_owner:${stepKey}→unresolvable(${stepSlot.primary})`);
@@ -275,17 +458,18 @@ export function resolveOwnerFromDirectory(
   const key = queueKey(type, location);
   const queueSlot = directory.locationQueues[key];
   if (queueSlot) {
-    const { owner, backup } = slotPeople(queueSlot);
-    if (owner) {
-      path.push(`2_location_queue:${key}→${owner.id}`);
+    const chosen = choose(queueSlot);
+    if (chosen?.owner) {
+      path.push(`2_location_queue:${key}→${chosen.owner.id}`);
       return {
-        owner,
-        backup,
+        owner: chosen.owner,
+        backup: chosen.backup,
         path,
         rung: "location_queue",
         fallbackUsed: false,
-        queueLabel: queueSlot.queue,
+        queueLabel: chosen.queueLabel,
         directoryVersion: directory.version,
+        cover: chosen.cover,
       };
     }
     path.push(`2_location_queue:${key}→unresolvable(${queueSlot.primary})`);
@@ -296,8 +480,8 @@ export function resolveOwnerFromDirectory(
   // Rung 3 — functional fallback: whichever group owns this type.
   const functionalGroup = FUNCTIONAL_GROUP[type];
   const fallbackSlot = functionalGroup ? directory.groupOwners[functionalGroup] : undefined;
-  const fallback = slotPeople(fallbackSlot);
-  if (fallback.owner) {
+  const fallback = choose(fallbackSlot);
+  if (fallback?.owner) {
     path.push(`3_functional_fallback:${functionalGroup}→${fallback.owner.id}`);
     return {
       owner: fallback.owner,
@@ -305,15 +489,38 @@ export function resolveOwnerFromDirectory(
       path,
       rung: "functional_fallback",
       fallbackUsed: true,
-      queueLabel: fallbackSlot?.queue,
+      queueLabel: fallback.queueLabel,
       directoryVersion: directory.version,
+      cover: fallback.cover,
     };
   }
   path.push(`3_functional_fallback:${functionalGroup ?? "none"}→miss`);
 
-  // Rung 4 — the HRBP of record.
+  // Rung 4 — the HRBP of record. When they are away, their named rotation
+  // partner covers — the escalation still names a person.
   const hrbp = personById(employee.hrbpId);
   if (hrbp) {
+    const hrbpStatus = ownerAvailability(directory, hrbp.id, asOf);
+    const rotated = personById(directory.hrbpRotation[hrbp.id]);
+    const rotatedStatus = rotated ? ownerAvailability(directory, rotated.id, asOf) : null;
+    if (!hrbpStatus.available && rotated && rotatedStatus?.available) {
+      path.push(`4_hrbp_of_record:${hrbp.id}→cover:${rotated.id}(${hrbpStatus.reason ?? "away"})`);
+      return {
+        owner: rotated,
+        backup: hrbp,
+        path,
+        rung: "hrbp_of_record",
+        fallbackUsed: true,
+        queueLabel: `HRBP of record — ${employee.team}`,
+        directoryVersion: directory.version,
+        cover: {
+          primaryId: hrbp.id,
+          coveringId: rotated.id,
+          until: hrbpStatus.until,
+          reason: hrbpStatus.reason,
+        },
+      };
+    }
     path.push(`4_hrbp_of_record:${hrbp.id}`);
     return {
       owner: hrbp,
@@ -323,6 +530,14 @@ export function resolveOwnerFromDirectory(
       fallbackUsed: true,
       queueLabel: `HRBP of record — ${employee.team}`,
       directoryVersion: directory.version,
+      cover: hrbpStatus.available
+        ? undefined
+        : {
+            primaryId: hrbp.id,
+            coveringId: null,
+            until: hrbpStatus.until,
+            reason: hrbpStatus.reason,
+          },
     };
   }
   path.push(`4_hrbp_of_record:${employee.hrbpId || "none"}→miss`);
@@ -386,7 +601,7 @@ const TYPE_PLAIN_AR: Record<RequestType, string> = {
 };
 
 /** Every id the directory can name — used to keep routing honest in tests. */
-export function directoryKnownIds(directory: OwnerDirectory = DEFAULT_DIRECTORY): string[] {
+export function directoryKnownIds(directory: OwnerDirectory = activeDirectory()): string[] {
   const ids = new Set<string>();
   const slots = [
     ...Object.values(directory.stepOwners),
@@ -411,4 +626,356 @@ export function directoryKnownIds(directory: OwnerDirectory = DEFAULT_DIRECTORY)
 /** HRBP ids in the pack — kept here so consumers do not re-derive them. */
 export function allHrbpIds(): string[] {
   return ALL_HRBPS.map((h) => h.id);
+}
+
+/* ============================================================
+   Versioned directory registry (flagship directive §5/§8D)
+
+   The directory above is configuration, and configuration that can only
+   change in code is not administration. This registry keeps immutable
+   versions with a draft → in_review → approved → published lifecycle,
+   four-eyes approval, rollback and the same append-only history shape the
+   workflow and policy registries use. Routing reads `activeDirectory()`.
+   ============================================================ */
+
+export type DirectoryVersionStatus =
+  | "draft"
+  | "in_review"
+  | "approved"
+  | "published"
+  | "superseded"
+  | "rejected"
+  | "rolled_back";
+
+export interface DirectoryHistoryEntry {
+  at: string;
+  actor: string;
+  action: string;
+  detail: string;
+}
+
+export interface DirectoryVersion {
+  id: string;
+  version: string;
+  status: DirectoryVersionStatus;
+  directory: OwnerDirectory;
+  note: string;
+  authorId: string;
+  approverId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  history: DirectoryHistoryEntry[];
+}
+
+const directoryVersions = new Map<string, DirectoryVersion>();
+let activeDirectoryRef: OwnerDirectory = DEFAULT_DIRECTORY;
+let directorySequence = 0;
+
+function cloneSlot(slot: OwnerSlot): OwnerSlot {
+  return { ...slot };
+}
+
+export function cloneDirectory(d: OwnerDirectory): OwnerDirectory {
+  const map = (source: Record<string, OwnerSlot>): Record<string, OwnerSlot> =>
+    Object.fromEntries(Object.entries(source).map(([k, v]) => [k, cloneSlot(v)]));
+  return {
+    version: d.version,
+    stepOwners: map(d.stepOwners),
+    groupOwners: map(d.groupOwners),
+    locationQueues: map(d.locationQueues),
+    hrbpRotation: { ...d.hrbpRotation },
+    dutyContact: d.dutyContact ? cloneSlot(d.dutyContact) : null,
+    availability: Object.fromEntries(
+      Object.entries(d.availability ?? {}).map(([k, windows]) => [
+        k,
+        windows.map((w) => ({ ...w })),
+      ]),
+    ),
+  };
+}
+
+function cloneVersion(v: DirectoryVersion): DirectoryVersion {
+  return {
+    ...v,
+    directory: cloneDirectory(v.directory),
+    history: v.history.map((h) => ({ ...h })),
+  };
+}
+
+/** The directory routing actually reads. Starts as the shipped default. */
+export function activeDirectory(): OwnerDirectory {
+  return cloneDirectory(activeDirectoryRef);
+}
+
+export function listDirectoryVersions(): DirectoryVersion[] {
+  return [...directoryVersions.values()]
+    .map(cloneVersion)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+}
+
+export function directoryVersionById(id: string): DirectoryVersion | null {
+  const v = directoryVersions.get(id);
+  return v ? cloneVersion(v) : null;
+}
+
+export function currentPublishedDirectory(): DirectoryVersion | null {
+  const found = [...directoryVersions.values()].find((v) => v.status === "published");
+  return found ? cloneVersion(found) : null;
+}
+
+/** Every slot the directory can name, with a human label for the editor. */
+export interface DirectorySlotRow {
+  kind: "group" | "queue" | "step" | "duty";
+  key: string;
+  label: string;
+  primary: string;
+  backup: string;
+}
+
+export function directorySlotRows(d: OwnerDirectory = activeDirectoryRef): DirectorySlotRow[] {
+  const rows: DirectorySlotRow[] = [];
+  for (const [key, slot] of Object.entries(d.groupOwners)) {
+    rows.push({ kind: "group", key, label: `Group · ${key}`, ...slot });
+  }
+  for (const [key, slot] of Object.entries(d.locationQueues)) {
+    rows.push({ kind: "queue", key, label: `Queue · ${slot.queue ?? key}`, ...slot });
+  }
+  for (const [key, slot] of Object.entries(d.stepOwners)) {
+    rows.push({ kind: "step", key, label: `Step · ${key}`, ...slot });
+  }
+  if (d.dutyContact) {
+    rows.push({ kind: "duty", key: "duty", label: "Duty contact", ...d.dutyContact });
+  }
+  return rows;
+}
+
+/** Problems a version would ship, as plain sentences. Empty means publishable. */
+export function validateDirectory(d: OwnerDirectory): string[] {
+  const problems: string[] = [];
+  const checkSlot = (label: string, slot: OwnerSlot) => {
+    if (!slot.primary) {
+      problems.push(`${label}: a primary owner is required.`);
+    } else if (!personById(slot.primary)) {
+      problems.push(`${label}: primary "${slot.primary}" is not a person the pack knows.`);
+    }
+    if (slot.backup && !personById(slot.backup)) {
+      problems.push(`${label}: backup "${slot.backup}" is not a person the pack knows.`);
+    }
+    if (slot.backup && slot.backup === slot.primary) {
+      problems.push(`${label}: the backup must be a different human from the primary.`);
+    }
+  };
+  for (const [k, s] of Object.entries(d.groupOwners)) checkSlot(`group ${k}`, s);
+  for (const [k, s] of Object.entries(d.locationQueues)) checkSlot(`queue ${k}`, s);
+  for (const [k, s] of Object.entries(d.stepOwners)) checkSlot(`step ${k}`, s);
+  if (d.dutyContact) checkSlot("duty contact", d.dutyContact);
+  else problems.push("duty contact: a terminal contact is required when no rung resolves.");
+  for (const [who, backup] of Object.entries(d.hrbpRotation)) {
+    if (!personById(who)) problems.push(`HRBP rotation: "${who}" is not a known person.`);
+    if (!personById(backup)) problems.push(`HRBP rotation: backup "${backup}" is not known.`);
+  }
+  for (const [who, windows] of Object.entries(d.availability ?? {})) {
+    if (!personById(who)) {
+      problems.push(`availability: "${who}" is not a person the pack knows.`);
+    }
+    for (const window of windows) {
+      const from = new Date(window.from).getTime();
+      const to = window.to ? new Date(window.to).getTime() : Number.POSITIVE_INFINITY;
+      if (!Number.isFinite(from)) {
+        problems.push(`availability for ${who}: "${window.from}" is not a date.`);
+      }
+      if (Number.isFinite(to) && to <= from) {
+        problems.push(`availability for ${who}: the window ends before it starts.`);
+      }
+      if (!window.reason?.trim()) {
+        problems.push(`availability for ${who}: say why they are away.`);
+      }
+    }
+  }
+  if (Object.keys(d.groupOwners).length === 0) problems.push("at least one owner group is required.");
+  return problems;
+}
+
+function versionTriple(v: string): [number, number, number] | null {
+  const m = /(\d+)\.(\d+)\.(\d+)$/.exec(v);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function nextVersionString(): string {
+  const candidates = [activeDirectoryRef.version, ...[...directoryVersions.values()].map((v) => v.version)]
+    .map(versionTriple)
+    .filter((t): t is [number, number, number] => t !== null)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  const max = candidates[candidates.length - 1] ?? [1, 1, 0];
+  const prefix = activeDirectoryRef.version.replace(/\d+\.\d+\.\d+$/, "");
+  return `${prefix}${max[0]}.${max[1] + 1}.0`;
+}
+
+function stampVersion(
+  v: DirectoryVersion,
+  actor: string,
+  action: string,
+  detail: string,
+  at: string,
+): void {
+  v.updatedAt = at;
+  v.history.push({ at, actor, action, detail });
+  persistRecord("directory", v.id, v);
+}
+
+export function createDirectoryDraft(input: {
+  authorId: string;
+  note: string;
+  directory: OwnerDirectory;
+  nowIso?: string;
+}): DirectoryVersion {
+  if (!input.authorId) throw new Error("directory_author_required: a named author is required");
+  if (!input.note?.trim()) throw new Error("directory_note_required: describe the change");
+  const problems = validateDirectory(input.directory);
+  if (problems.length > 0) {
+    throw new Error(`directory_invalid: ${problems.join(" ")}`);
+  }
+  const at = input.nowIso ?? new Date().toISOString();
+  const id = `DIR-${String(++directorySequence).padStart(4, "0")}`;
+  const draft: DirectoryVersion = {
+    id,
+    version: nextVersionString(),
+    status: "draft",
+    directory: cloneDirectory(input.directory),
+    note: input.note.trim(),
+    authorId: input.authorId,
+    approverId: null,
+    createdAt: at,
+    updatedAt: at,
+    history: [{ at, actor: input.authorId, action: "created", detail: input.note.trim() }],
+  };
+  directoryVersions.set(id, draft);
+  persistRecord("directory", id, draft);
+  return cloneVersion(draft);
+}
+
+function requireDirectoryVersion(id: string): DirectoryVersion {
+  const v = directoryVersions.get(id);
+  if (!v) throw new Error(`directory_version_not_found: ${id}`);
+  return v;
+}
+
+export function submitDirectoryVersion(
+  id: string,
+  actorId: string,
+  nowIso?: string,
+): DirectoryVersion {
+  const v = requireDirectoryVersion(id);
+  if (v.status !== "draft") throw new Error(`directory_not_draft: cannot submit from ${v.status}`);
+  const at = nowIso ?? new Date().toISOString();
+  v.status = "in_review";
+  stampVersion(v, actorId, "submitted", "Submitted for a second human to review.", at);
+  return cloneVersion(v);
+}
+
+function requireDirectoryFourEyes(v: DirectoryVersion, actorId: string, action: string): void {
+  if (!actorId) throw new Error(`directory_approver_required: ${action} needs a named human`);
+  if (actorId === v.authorId) {
+    throw new Error("directory_four_eyes: the author cannot approve or publish their own change");
+  }
+}
+
+export function approveDirectoryVersion(
+  id: string,
+  approverId: string,
+  nowIso?: string,
+): DirectoryVersion {
+  const v = requireDirectoryVersion(id);
+  if (v.status !== "in_review") throw new Error(`directory_not_in_review: cannot approve from ${v.status}`);
+  requireDirectoryFourEyes(v, approverId, "approval");
+  const at = nowIso ?? new Date().toISOString();
+  v.status = "approved";
+  v.approverId = approverId;
+  stampVersion(v, approverId, "approved", "Approved by a second human.", at);
+  return cloneVersion(v);
+}
+
+export function rejectDirectoryVersion(
+  id: string,
+  approverId: string,
+  reason: string,
+  nowIso?: string,
+): DirectoryVersion {
+  const v = requireDirectoryVersion(id);
+  if (v.status !== "in_review") throw new Error(`directory_not_in_review: cannot reject from ${v.status}`);
+  requireDirectoryFourEyes(v, approverId, "rejection");
+  if (!reason?.trim()) throw new Error("directory_reject_reason_required: give a reason");
+  const at = nowIso ?? new Date().toISOString();
+  v.status = "rejected";
+  v.approverId = approverId;
+  stampVersion(v, approverId, "rejected", reason.trim(), at);
+  return cloneVersion(v);
+}
+
+export function publishDirectoryVersion(
+  id: string,
+  publisherId: string,
+  nowIso?: string,
+): DirectoryVersion {
+  const v = requireDirectoryVersion(id);
+  if (v.status !== "approved") throw new Error(`directory_not_approved: cannot publish from ${v.status}`);
+  requireDirectoryFourEyes(v, publisherId, "publishing");
+  const problems = validateDirectory(v.directory);
+  if (problems.length > 0) throw new Error(`directory_invalid: ${problems.join(" ")}`);
+  const at = nowIso ?? new Date().toISOString();
+  for (const other of directoryVersions.values()) {
+    if (other.id !== v.id && other.status === "published") {
+      other.status = "superseded";
+      stampVersion(other, publisherId, "superseded", `Replaced by ${v.id}.`, at);
+    }
+  }
+  v.status = "published";
+  v.directory = { ...cloneDirectory(v.directory), version: v.version };
+  activeDirectoryRef = cloneDirectory(v.directory);
+  stampVersion(v, publisherId, "published", "Live for routing in this process.", at);
+  return cloneVersion(v);
+}
+
+export function rollbackDirectoryVersion(
+  id: string,
+  actorId: string,
+  nowIso?: string,
+): DirectoryVersion {
+  const target = requireDirectoryVersion(id);
+  if (!["superseded", "rolled_back", "published"].includes(target.status)) {
+    throw new Error(`directory_not_rollbackable: ${id} is ${target.status}`);
+  }
+  const at = nowIso ?? new Date().toISOString();
+  for (const other of directoryVersions.values()) {
+    if (other.id !== target.id && other.status === "published") {
+      other.status = "rolled_back";
+      stampVersion(other, actorId, "rolled_back", `Rolled back to ${target.id}.`, at);
+    }
+  }
+  target.status = "published";
+  target.directory = { ...cloneDirectory(target.directory), version: target.version };
+  activeDirectoryRef = cloneDirectory(target.directory);
+  stampVersion(target, actorId, "rolled_back_to", "Restored as the live directory.", at);
+  return cloneVersion(target);
+}
+
+/** Boot restore from the durable journal. Returns the live version id, if any. */
+export function restoreDirectoryVersions(rows: DirectoryVersion[]): string | null {
+  directoryVersions.clear();
+  activeDirectoryRef = DEFAULT_DIRECTORY;
+  for (const v of rows) {
+    directoryVersions.set(v.id, cloneVersion(v));
+    const n = Number(v.id.replace(/\D/g, ""));
+    if (Number.isFinite(n)) directorySequence = Math.max(directorySequence, n);
+  }
+  const published = [...directoryVersions.values()].find((v) => v.status === "published");
+  if (published) activeDirectoryRef = cloneDirectory(published.directory);
+  return published?.id ?? null;
+}
+
+/** Test/seed reset. Production code never clears the registry. */
+export function clearDirectoryForTesting(): void {
+  directoryVersions.clear();
+  activeDirectoryRef = DEFAULT_DIRECTORY;
+  directorySequence = 0;
 }

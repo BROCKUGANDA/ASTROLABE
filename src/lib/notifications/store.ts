@@ -11,7 +11,18 @@
  * route. State is in-memory and resets on server restart — by design
  * for the synthetic prototype.
  */
-import { NOW } from "@/lib/data/pack";
+import { NOW, employees } from "@/lib/data/pack";
+import {
+  QUIET_HOURS,
+  decideDelivery,
+  defaultPreferences,
+  isOnLeave,
+  isWithinQuietHours,
+  type DeliveryDecision,
+  type NotificationPreferences,
+  type NotificationPreferencesPatch,
+  type QuietHoursConfig,
+} from "@/lib/notifications/policy";
 
 export type NotificationType =
   "step_due" | "step_late" | "request_update" | "escalation" | "pulse_prompt" | "digest" | "system";
@@ -47,21 +58,27 @@ export interface Notification {
 }
 
 export interface QuietHours {
-  start: "22:00";
-  end: "07:00";
-  tz: "Asia/Dubai";
+  start: string;
+  end: string;
+  tz: string;
 }
 
 export interface DigestConfig {
-  enabled: true;
-  scheduledAt: "08:00";
+  enabled: boolean;
+  scheduledAt: string;
 }
 
 export interface NotificationsEnvelope {
   items: Notification[];
-  quietHours: QuietHours;
+  quietHours: QuietHoursConfig;
   killSwitch: boolean;
   digest: DigestConfig;
+  preferences: NotificationPreferences;
+  /** Held messages waiting for the digest (never silently dropped). */
+  pendingDigest: number;
+  quietHoursActive: boolean;
+  onLeave: boolean;
+  deliveryLog: DeliveryRecord[];
 }
 
 /* ---------- helpers ---------- */
@@ -204,6 +221,236 @@ interface Mutation {
 const mutations = new Map<string, Mutation>();
 let killSwitchEnabled = false;
 
+/* ---------- delivery governance (prototype in-memory, like the inbox) ---------- */
+
+export type DeliveryStatus = "delivered" | "suppressed";
+
+export interface DeliveryRecord {
+  id: string;
+  employeeId: string;
+  at: string;
+  type: NotificationType;
+  category: NotificationCategory;
+  priority: NotificationPriority;
+  status: DeliveryStatus;
+  /** Why: quiet_hours, employee_on_leave, category_opted_out, rate_capped, kill_switch … */
+  reasons: string[];
+  notificationId: string | null;
+}
+
+const preferences = new Map<string, NotificationPreferences>();
+const pendingDigest = new Map<string, NewNotification[]>();
+const deliveryRecords: DeliveryRecord[] = [];
+let deliverySeq = 0;
+const DELIVERY_LOG_LIMIT = 500;
+
+export function getPreferences(employeeId: string): NotificationPreferences {
+  const stored = preferences.get(employeeId);
+  if (!stored) return defaultPreferences();
+  return { ...stored, categories: { ...stored.categories } };
+}
+
+export function updatePreferences(
+  employeeId: string,
+  patch: NotificationPreferencesPatch,
+): NotificationPreferences {
+  const current = getPreferences(employeeId);
+  const next: NotificationPreferences = {
+    categories: { ...current.categories, ...(patch.categories ?? {}) },
+    quietHours: patch.quietHours ?? current.quietHours,
+    digest: patch.digest ?? current.digest,
+  };
+  preferences.set(employeeId, next);
+  return next;
+}
+
+/** Delivery attempts for one employee (or all), newest first. */
+export function deliveryLog(employeeId?: string): DeliveryRecord[] {
+  return deliveryRecords
+    .filter((r) => (employeeId ? r.employeeId === employeeId : true))
+    .slice()
+    .reverse()
+    .map((r) => ({ ...r, reasons: [...r.reasons] }));
+}
+
+/** Held messages for an employee, oldest first. */
+export function pendingDigestItems(employeeId: string): NewNotification[] {
+  return (pendingDigest.get(employeeId) ?? []).map((n) => ({ ...n }));
+}
+
+function deliveredInLastHour(employeeId: string, now: Date): number {
+  const cutoff = now.getTime() - 3600_000;
+  return deliveryRecords.filter(
+    (r) =>
+      r.employeeId === employeeId && r.status === "delivered" && new Date(r.at).getTime() > cutoff,
+  ).length;
+}
+
+function recordDelivery(
+  input: Pick<NewNotification, "employeeId" | "type" | "category" | "priority">,
+  at: string,
+  status: DeliveryStatus,
+  reasons: string[],
+  notificationId: string | null,
+): DeliveryRecord {
+  deliverySeq += 1;
+  const record: DeliveryRecord = {
+    id: `DLV-${String(deliverySeq).padStart(6, "0")}`,
+    employeeId: input.employeeId,
+    at,
+    type: input.type,
+    category: input.category,
+    priority: input.priority ?? "normal",
+    status,
+    reasons,
+    notificationId,
+  };
+  deliveryRecords.push(record);
+  if (deliveryRecords.length > DELIVERY_LOG_LIMIT) deliveryRecords.shift();
+  return record;
+}
+
+export interface DeliveryOutcome {
+  notification: Notification | null;
+  status: "delivered" | "suppressed" | "kill_switch";
+  reasons: string[];
+  heldForDigest: boolean;
+  decision?: DeliveryDecision;
+}
+
+/**
+ * The governed delivery path: apply the employee's context and preferences,
+ * deliver or hold, and record the decision either way. `pushNotification`
+ * is the compatibility wrapper for callers that only need the notification.
+ */
+export function deliverNotification(input: NewNotification): DeliveryOutcome {
+  const at = NOW;
+  const atIso = input.createdAt ?? at.toISOString();
+
+  if (killSwitchEnabled) {
+    recordDelivery(input, atIso, "suppressed", ["kill_switch"], null);
+    return {
+      notification: null,
+      status: "kill_switch",
+      reasons: ["kill_switch"],
+      heldForDigest: false,
+    };
+  }
+
+  const employee = employees.find((e) => e.id === input.employeeId);
+  const quiet: QuietHoursConfig = {
+    ...QUIET_HOURS,
+    tz: employee?.timezone ?? QUIET_HOURS.tz,
+  };
+  const employeePreferences = getPreferences(input.employeeId);
+  const decision = decideDelivery({
+    now: at,
+    type: input.type,
+    category: input.category,
+    priority: input.priority ?? "normal",
+    onLeave: isOnLeave(at, employee?.leaveWindows),
+    quiet,
+    preferences: employeePreferences,
+    deliveredLastHour: deliveredInLastHour(input.employeeId, at),
+  });
+
+  if (!decision.deliver) {
+    if (decision.digest && employeePreferences.digest) {
+      const held = pendingDigest.get(input.employeeId) ?? [];
+      held.push({ ...input });
+      pendingDigest.set(input.employeeId, held);
+    }
+    recordDelivery(input, atIso, "suppressed", decision.reasons, null);
+    return {
+      notification: null,
+      status: "suppressed",
+      reasons: decision.reasons,
+      heldForDigest: decision.digest && employeePreferences.digest,
+      decision,
+    };
+  }
+
+  const notification = emitNotification(input, atIso);
+  recordDelivery(input, atIso, "delivered", decision.reasons, notification.id);
+  return {
+    notification,
+    status: "delivered",
+    reasons: decision.reasons,
+    heldForDigest: false,
+    decision,
+  };
+}
+
+function emitNotification(input: NewNotification, atIso: string): Notification {
+  emittedSeq += 1;
+  const notification: Notification = {
+    id: `N-EM-${input.employeeId}-${emittedSeq}`,
+    employeeId: input.employeeId,
+    type: input.type,
+    priority: input.priority ?? "normal",
+    title: input.title,
+    titleAr: input.titleAr,
+    body: input.body,
+    bodyAr: input.bodyAr,
+    action: input.action,
+    createdAt: atIso,
+    category: input.category,
+  };
+  emitted.push(notification);
+  return notification;
+}
+
+/**
+ * Release an employee's held messages as one digest. Returns null when
+ * nothing is held (or the kill switch is on, in which case the messages stay
+ * held rather than being lost). The digest itself is a system message.
+ */
+export function flushDigest(employeeId: string, now: Date = NOW): Notification | null {
+  const held = pendingDigest.get(employeeId) ?? [];
+  if (held.length === 0 || killSwitchEnabled) return null;
+  const atIso = now.toISOString();
+  const notification = emitNotification(
+    {
+      employeeId,
+      type: "digest",
+      priority: "low",
+      category: "system",
+      title: `Digest: ${held.length} update${held.length === 1 ? "" : "s"} held for you`,
+      titleAr: `ملخّص: ${held.length} تحديثات مؤجلة لك`,
+      body: held
+        .slice(0, 5)
+        .map((h) => h.title)
+        .join(" · "),
+      bodyAr: held
+        .slice(0, 5)
+        .map((h) => h.titleAr)
+        .join(" · "),
+    },
+    atIso,
+  );
+  pendingDigest.set(employeeId, []);
+  recordDelivery(
+    { employeeId, type: "digest", category: "system", priority: "low" },
+    atIso,
+    "delivered",
+    ["digest_release"],
+    notification.id,
+  );
+  return notification;
+}
+
+/** Test hook: reset the inbox and every governance structure. */
+export function clearNotificationsForTesting(): void {
+  mutations.clear();
+  emitted.length = 0;
+  emittedSeq = 0;
+  killSwitchEnabled = false;
+  preferences.clear();
+  pendingDigest.clear();
+  deliveryRecords.length = 0;
+  deliverySeq = 0;
+}
+
 /* ---------- server-emitted notifications (prototype only) ----------
  * Anything the server decides the employee must be told — an escalation packet
  * being created, a case moving to a backup owner — lands here, in the same store
@@ -227,28 +474,13 @@ export interface NewNotification {
 }
 
 /**
- * Append one notification for an employee. Returns null (and files nothing) when
- * the kill switch is on — the caller is expected to record that it was
- * suppressed, not to pretend the employee was told.
+ * Append one notification for an employee, through the delivery policy.
+ * Returns null when the message was suppressed (kill switch, quiet hours,
+ * leave, opt-out or the hourly cap) — held messages are not lost, they wait
+ * in the digest. Callers that need the reason use `deliverNotification`.
  */
 export function pushNotification(input: NewNotification): Notification | null {
-  if (killSwitchEnabled) return null;
-  emittedSeq += 1;
-  const notification: Notification = {
-    id: `N-EM-${input.employeeId}-${emittedSeq}`,
-    employeeId: input.employeeId,
-    type: input.type,
-    priority: input.priority ?? "normal",
-    title: input.title,
-    titleAr: input.titleAr,
-    body: input.body,
-    bodyAr: input.bodyAr,
-    action: input.action,
-    createdAt: input.createdAt ?? NOW.toISOString(),
-    category: input.category,
-  };
-  emitted.push(notification);
-  return notification;
+  return deliverNotification(input).notification;
 }
 
 /** Everything emitted by the server for an employee, newest first. */

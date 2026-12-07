@@ -2040,6 +2040,23 @@ export const events: JourneyEvent[] = [
 
 export const serviceRequests: ServiceRequest[] = [
   {
+    // Delivered and closed inside its target: the pack's one request that
+    // reached a terminal state, so the lifecycle log has a real resolution
+    // latency to measure rather than an empty metric.
+    id: "SR-2024-092",
+    ref: "SR-2024-092",
+    employeeId: "E-1044",
+    type: "facilities",
+    ownerGroup: "Facilities",
+    assignee: "O-FAC-1",
+    status: "closed",
+    openedAt: hoursAgo(24 * 9),
+    slaHours: 24,
+    reassignCount: 0,
+    returnCount: 0,
+    idempotencyKey: "idm-E1044-facilities-20241010",
+  },
+  {
     id: "SR-2024-091",
     ref: "SR-2024-091",
     employeeId: "E-1042",

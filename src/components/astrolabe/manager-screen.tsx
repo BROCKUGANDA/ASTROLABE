@@ -1154,7 +1154,7 @@ function NudgeHistory({ history, locale }: { history: NudgeHistoryEntry[]; local
         </CollapsibleTrigger>
 
         <CollapsibleContent>
-          <div id="nudge-history-content" className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div id="nudge-history-content" className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* History list */}
             <ol className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
               {recent.map((h) => (

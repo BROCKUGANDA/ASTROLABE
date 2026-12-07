@@ -23,7 +23,9 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/",
     scope: "/",
     display: "standalone",
-    orientation: "portrait-primary",
+    // Tablets are used in landscape too; locking the installed app to portrait
+    // made a 12-inch iPad behave like a phone.
+    orientation: "any",
     background_color: "#0B111C",
     theme_color: "#169AA5",
     lang: "en-AE",

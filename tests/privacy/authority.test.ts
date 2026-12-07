@@ -177,6 +177,8 @@ describe("route enforcement (real handlers, real refusals)", () => {
   });
 
   test("pulse needs a session, a purpose and the employee's own consent", async () => {
+    const { pulseResponses } = await import("../../src/lib/data/pack");
+    const pulsesBefore = pulseResponses.length;
     const pulse = await import("../../src/app/api/v1/pulse/route");
     const anonymous = await pulse.POST(
       new NextRequest("http://localhost:3100/api/v1/pulse", {
@@ -212,6 +214,13 @@ describe("route enforcement (real handlers, real refusals)", () => {
     // way it must not be an authority failure.
     expect([200, 201]).toContain(ownAnswer.status);
 
+    // The POST appends to the shared pack array the engine reads. Remove
+    // exactly the rows this test added, so a later snapshot run (or a
+    // different file order on another platform) sees the pristine pack.
+    while (pulseResponses.length > pulsesBefore) {
+      pulseResponses.pop();
+    }
+
     const someoneElse = new NextRequest("http://localhost:3100/api/v1/pulse", {
       method: "POST",
       headers: {
@@ -229,6 +238,8 @@ describe("route enforcement (real handlers, real refusals)", () => {
   });
 
   test("consent changes come back with the recomputed band", async () => {
+    const { consentRecords } = await import("../../src/lib/data/pack");
+    const consentsBefore = consentRecords.length;
     const consent = await import("../../src/app/api/v1/consent/route");
     const maria = newSession({ sub: "E-1042", role: "employee", name: "Maria", scope: ["E-1042"] });
     const response = await consent.POST(
@@ -252,8 +263,8 @@ describe("route enforcement (real handlers, real refusals)", () => {
     expect(payload.data.effect).toBeDefined();
     expect(payload.data.effect.suppressedFamilies).toContain("PS");
 
-    // Restore the grant: this test writes to the shared ledger, and a later
-    // snapshot run must not inherit somebody else's consent state.
+    // Re-grant so the pack is usable by later tests, then drop every row this
+    // test appended so a later snapshot run sees the pristine ledger.
     await consent.POST(
       new NextRequest("http://localhost:3100/api/v1/consent", {
         method: "POST",
@@ -269,6 +280,9 @@ describe("route enforcement (real handlers, real refusals)", () => {
         }),
       }),
     );
+    while (consentRecords.length > consentsBefore) {
+      consentRecords.pop();
+    }
   });
 });
 

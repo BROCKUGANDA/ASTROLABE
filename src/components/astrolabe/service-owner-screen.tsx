@@ -2320,7 +2320,7 @@ function SlaDashboard({
       </div>
 
       {/* Breach reasons + trend (two-column on desktop) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <BreachReasonsChart items={items} locale={locale} />
         <SlaTrendChart locale={locale} />
       </div>

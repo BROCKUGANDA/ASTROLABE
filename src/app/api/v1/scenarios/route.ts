@@ -4,6 +4,7 @@
  */
 import { NextRequest } from "next/server";
 import { success } from "@/lib/api/envelope";
+import { guard } from "@/lib/privacy/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -59,8 +60,10 @@ const SCENARIOS: Scenario[] = [
   },
 ];
 
-export async function GET(_req: NextRequest) {
+export async function GET(req: NextRequest) {
   const start = Date.now();
+  const auth = await guard(req, "scenarios.read");
+  if (!auth.ok) return auth.response;
   return success(
     { scenarios: SCENARIOS },
     {

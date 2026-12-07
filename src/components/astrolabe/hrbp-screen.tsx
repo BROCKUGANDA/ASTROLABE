@@ -49,6 +49,7 @@ import {
   type Band as BandT,
 } from "@/components/astrolabe/widgets";
 import { HrbpDigestModal } from "@/components/astrolabe/hrbp-digest-modal";
+import { MobilityWorkbench } from "@/components/astrolabe/mobility-workbench";
 import { Tilt3D, NumberTicker, RevealOnScroll } from "@/components/astrolabe/micro-interactions";
 import { SignalWeightBar } from "@/components/astrolabe/signal-weight-bar";
 import { TimelineSparkline } from "@/components/astrolabe/timeline-sparkline";
@@ -265,6 +266,7 @@ function HrbpTabs() {
     { id: "queue", label: "Queue", labelAr: "القائمة", Icon: ListOrdered },
     { id: "employee", label: "Packet", labelAr: "الطرد", Icon: User },
     { id: "stalls", label: "Stalls", labelAr: "الاختناقات", Icon: Grid3X3 },
+    { id: "mobility", label: "Mobility", labelAr: "الانتقال", Icon: GitBranch },
   ];
   return (
     <div
@@ -2027,6 +2029,7 @@ export function HrbpScreen() {
           </div>
         ))}
       {view === "stalls" && <StallsView />}
+      {view === "mobility" && <MobilityWorkbench />}
 
       {/* PRD §10-198 — Weekly digest modal */}
       <HrbpDigestModal open={digestOpen} onOpenChange={setDigestOpen} />

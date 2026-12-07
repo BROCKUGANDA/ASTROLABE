@@ -21,7 +21,14 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 # The generated Prisma client is a build product, not a package: without it the
 # standalone bundle cannot serve /api/readyz.
-RUN bun run db:generate && bun run build
+RUN bun run db:generate
+# Stamped into the client bundle so the shell shows the release it is running.
+# Declared after the expensive COPY layers so a new tag does not invalidate
+# them. The deploy script passes the git tag; the default keeps a local build
+# honest.
+ARG APP_VERSION=dev
+ENV NEXT_PUBLIC_APP_VERSION=$APP_VERSION
+RUN bun run build
 
 FROM oven/bun:1.4.2-alpine AS run
 WORKDIR /app

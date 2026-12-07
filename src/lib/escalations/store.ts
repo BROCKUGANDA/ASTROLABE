@@ -23,7 +23,7 @@ import type { EscalationPacket } from "@/lib/actions/actions";
 import {
   backupFor,
   personById,
-  DEFAULT_DIRECTORY,
+  activeDirectory,
   type OwnerDirectory,
 } from "@/lib/requests/directory";
 import { pushNotification } from "@/lib/notifications/store";
@@ -137,7 +137,7 @@ export interface RecordEscalationInput {
  */
 export function recordEscalation(input: RecordEscalationInput): StoredEscalation {
   const now = resolveAsOf(input.nowIso ?? null);
-  const directory = input.directory ?? DEFAULT_DIRECTORY;
+  const directory = input.directory ?? activeDirectory();
   const at = now.toISOString();
   const location = String(input.employee.location);
   const backup =
@@ -267,7 +267,7 @@ export interface RerouteResult {
  */
 export function rerouteExpiredAcknowledgements(
   nowIso?: string | Date | null,
-  directory: OwnerDirectory = DEFAULT_DIRECTORY,
+  directory: OwnerDirectory = activeDirectory(),
 ): RerouteResult {
   const now = resolveAsOf(nowIso ?? null);
   const at = now.toISOString();

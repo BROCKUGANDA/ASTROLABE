@@ -109,8 +109,9 @@ service owners are trained on what the tool must never be used for.
 
 ## What is honestly not built
 
-Keyword retrieval rather than hybrid vector search; no SSE token streaming; no Redis, queues or
-circuit breakers (the hot path is in-process, so its budget holds without them); export is JSON and
-print-ready HTML rather than a generated PDF; downstream systems are simulated behind real adapter
-interfaces. Each is listed in the README next to what is enforced, because a claim a judge can
-falsify is worth more than a claim they cannot test.
+Keyword retrieval rather than hybrid vector search; no SSE token streaming; no Redis or external
+broker (an in-process durable execution queue covers retry/backoff, dead-lettering and circuit
+breaking for slow work); export is JSON and print-ready HTML rather than a generated PDF;
+downstream systems are simulated behind real adapter interfaces. Each is listed in the README next
+to what is enforced, because a claim a judge can falsify is worth more than a claim they cannot
+test.

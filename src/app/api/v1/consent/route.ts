@@ -10,6 +10,8 @@ import { consentRecords, employees, pulseResponses, type ConsentRecord } from "@
 import { assess, engineNow, resolveAsOf } from "@/lib/engine/engine";
 import { guard } from "@/lib/privacy/guard";
 import { appendAudit } from "@/lib/privacy/audit";
+import { RATE_LIMITS } from "@/lib/rate-limit";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -90,6 +92,11 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  // Rate limit before any ledger mutation (PRD §19). Keyed on the signed
+  // session, not the body: a caller cannot buy a fresh budget by editing JSON.
+  const rl = enforceRateLimit(req, "consent", RATE_LIMITS.consent, auth.session.sub);
+  if (!rl.ok && rl.response) return rl.response;
+
   // Optional: warn (not fail) if employee unknown — still allow consent record.
   if (!employees.find((e) => e.id === employeeId)) {
     return error("E_NOT_FOUND", `Employee ${employeeId} not found`, 404);
@@ -139,7 +146,7 @@ export async function POST(req: NextRequest) {
   const employee = employees.find((e) => e.id === employeeId)!;
   const recomputed = assess(employee, resolveAsOf(engineNow()));
 
-  return success(
+  const res = success(
     {
       receiptId,
       consentRecordId: newRecord.id,
@@ -165,4 +172,8 @@ export async function POST(req: NextRequest) {
       latencyMs: Date.now() - start,
     },
   );
+  res.headers.set("X-RateLimit-Remaining", String(rl.result.remaining));
+  res.headers.set("X-RateLimit-Reset", String(Math.ceil(rl.result.resetAt / 1000)));
+  res.headers.set("X-RateLimit-Limit", String(RATE_LIMITS.consent.limit));
+  return res;
 }

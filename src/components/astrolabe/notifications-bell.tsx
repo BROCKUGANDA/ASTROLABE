@@ -28,6 +28,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
+import { ensureSession, type ConsoleRole } from "@/lib/session-client";
 import { NOW as PACK_NOW } from "@/lib/data/pack";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -87,6 +88,21 @@ interface NotificationsData {
   quietHours: QuietHours;
   killSwitch: boolean;
   digest: DigestConfig;
+  preferences: {
+    categories: Record<"journey" | "request" | "hrbp" | "pulse" | "system", boolean>;
+    quietHours: boolean;
+    digest: boolean;
+  };
+  pendingDigest: number;
+  quietHoursActive: boolean;
+  onLeave: boolean;
+  deliveryLog: {
+    id: string;
+    at: string;
+    type: string;
+    status: "delivered" | "suppressed";
+    reasons: string[];
+  }[];
 }
 
 type Filter = "all" | "unread" | "urgent" | "archived";
@@ -150,6 +166,7 @@ export function NotificationsBell() {
   const setView = useAppStore((s) => s.setView);
   const setRole = useAppStore((s) => s.setRole);
   const employeeId = useAppStore((s) => s.currentEmployeeId);
+  const role = useAppStore((s) => s.role);
 
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<NotificationsData | null>(null);
@@ -196,6 +213,9 @@ export function NotificationsBell() {
     setLoading(true);
     setError(null);
     try {
+      // The bell sits outside the page's session-ready branch, so it requests
+      // the console's session itself (idempotent) before the guarded read.
+      await ensureSession(role as ConsoleRole, employeeId);
       const res = await fetch(
         `/api/v1/notifications?employeeId=${encodeURIComponent(employeeId)}`,
         { cache: "no-store" },
@@ -215,7 +235,7 @@ export function NotificationsBell() {
     } finally {
       setLoading(false);
     }
-  }, [employeeId]);
+  }, [employeeId, role]);
 
   // Fetch on mount + whenever the panel is opened (refresh state).
   useEffect(() => {
@@ -280,6 +300,60 @@ export function NotificationsBell() {
       }
     },
     [fetchNotifications, isAr],
+  );
+
+  const releaseDigest = useCallback(async () => {
+    setPendingAction("flush-digest");
+    try {
+      const res = await fetch("/api/v1/notifications/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "flush_digest", employeeId }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as { ok: boolean; data?: { released: unknown } };
+      if (!json.ok) throw new Error("Action failed");
+      await fetchNotifications();
+      toast.success(
+        json.data?.released
+          ? isAr
+            ? "تم إرسال الملخّص"
+            : "Digest released"
+          : isAr
+            ? "لا شيء مؤجل"
+            : "Nothing was held",
+      );
+    } catch {
+      toast.error(isAr ? "تعذّر إرسال الملخّص" : "Couldn't release the digest");
+    } finally {
+      setPendingAction(null);
+    }
+  }, [employeeId, fetchNotifications, isAr]);
+
+  const setPreference = useCallback(
+    async (patch: {
+      categories?: Partial<Record<"journey" | "request" | "hrbp" | "pulse" | "system", boolean>>;
+      quietHours?: boolean;
+      digest?: boolean;
+    }) => {
+      setPendingAction("preferences");
+      try {
+        const res = await fetch("/api/v1/notifications/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "preferences", employeeId, preferences: patch }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as { ok: boolean };
+        if (!json.ok) throw new Error("Action failed");
+        await fetchNotifications();
+      } catch {
+        toast.error(isAr ? "تعذّر حفظ التفضيلات" : "Couldn't save that preference");
+      } finally {
+        setPendingAction(null);
+      }
+    },
+    [employeeId, fetchNotifications, isAr],
   );
 
   const markAllRead = useCallback(async () => {
@@ -410,7 +484,11 @@ export function NotificationsBell() {
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
                 className="fixed inset-0 z-50"
-                style={{ background: "rgba(11,17,28,0.72)", backdropFilter: "blur(6px)" }}
+                style={{
+                  background: "rgba(11,17,28,0.72)",
+                  backdropFilter: "blur(6px)",
+                  WebkitBackdropFilter: "blur(6px)",
+                }}
                 onClick={() => setOpen(false)}
                 dir={isAr ? "rtl" : "ltr"}
               >
@@ -421,7 +499,7 @@ export function NotificationsBell() {
                   exit={{ x: isAr ? "-100%" : "100%" }}
                   transition={{ type: "spring", stiffness: 360, damping: 36 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="ast-card-glass absolute top-0 bottom-0 w-full sm:w-[420px] flex flex-col"
+                  className="ast-card-glass ast-safe-top ast-safe-bottom absolute top-0 bottom-0 w-full sm:w-[420px] flex flex-col"
                   style={{
                     [isAr ? "left" : "right"]: 0,
                     borderRadius: 0,
@@ -662,6 +740,92 @@ export function NotificationsBell() {
                         <span style={{ color: "var(--text-lo)" }}>({data?.quietHours.tz})</span>
                         {isAr ? " — لن نزعجك خلالها." : " — we won't disturb you then."}
                       </span>
+                    </div>
+
+                    {/* Delivery state + held digest */}
+                    <div
+                      className="flex items-center justify-between gap-2 text-[11px]"
+                      style={{ color: "var(--text-mid)" }}
+                    >
+                      <span className="leading-snug">
+                        {data?.onLeave
+                          ? isAr
+                            ? "أنت في إجازة معتمدة — غير العاجل مؤجل."
+                            : "On approved leave — non-urgent held."
+                          : data?.quietHoursActive
+                            ? isAr
+                              ? "ساعات الهدوء الآن — غير العاجل مؤجل."
+                              : "Quiet hours now — non-urgent held."
+                            : isAr
+                              ? "التسليم طبيعي الآن."
+                              : "Delivery is normal right now."}{" "}
+                        ·{" "}
+                        <span className="tabular" style={{ color: "var(--text-hi)" }}>
+                          {data?.pendingDigest ?? 0}
+                        </span>{" "}
+                        {isAr ? "مؤجلة" : "held"}
+                      </span>
+                      <button
+                        onClick={() => void releaseDigest()}
+                        disabled={(data?.pendingDigest ?? 0) === 0 || pendingAction !== null}
+                        className="ast-focus shrink-0 h-7 px-2.5 rounded-full text-[11px] font-medium disabled:opacity-40"
+                        style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
+                      >
+                        {isAr ? "أرسل الملخّص" : "Send digest"}
+                      </button>
+                    </div>
+
+                    {/* Channel preferences: what may interrupt, in one row */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(["journey", "request", "hrbp", "pulse"] as const).map((category) => {
+                        const on = data?.preferences.categories[category] ?? true;
+                        const label = isAr
+                          ? category === "journey"
+                            ? "الرحلة"
+                            : category === "request"
+                              ? "الطلبات"
+                              : category === "hrbp"
+                                ? "الموارد البشرية"
+                                : "النبض"
+                          : category;
+                        return (
+                          <button
+                            key={category}
+                            onClick={() => void setPreference({ categories: { [category]: !on } })}
+                            aria-pressed={on}
+                            disabled={pendingAction !== null}
+                            className="ast-focus h-7 px-2.5 rounded-full text-[10px] font-medium disabled:opacity-50"
+                            style={{
+                              border: "1px solid var(--border)",
+                              background: on ? "var(--surface-3)" : "transparent",
+                              color: on ? "var(--text-mid)" : "var(--text-lo)",
+                            }}
+                          >
+                            {label} {on ? "·" : "×"}
+                          </button>
+                        );
+                      })}
+                      <button
+                        onClick={() =>
+                          void setPreference({
+                            quietHours: !(data?.preferences.quietHours ?? true),
+                          })
+                        }
+                        aria-pressed={data?.preferences.quietHours ?? true}
+                        disabled={pendingAction !== null}
+                        className="ast-focus h-7 px-2.5 rounded-full text-[10px] font-medium disabled:opacity-50"
+                        style={{
+                          border: "1px solid var(--border)",
+                          background:
+                            (data?.preferences.quietHours ?? true)
+                              ? "var(--surface-3)"
+                              : "transparent",
+                          color: "var(--text-mid)",
+                        }}
+                      >
+                        {isAr ? "ساعات الهدوء" : "Quiet hours"}{" "}
+                        {(data?.preferences.quietHours ?? true) ? "·" : "×"}
+                      </button>
                     </div>
 
                     {/* Kill switch */}

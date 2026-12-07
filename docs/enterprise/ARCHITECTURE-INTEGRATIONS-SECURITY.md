@@ -51,9 +51,11 @@ columns) — change `datasource.provider` to `"postgresql"`, point
 `DATABASE_URL` at the server, run `bunx prisma db push`/`migrate deploy`
 once. Remaining swap points: (1) escalations/requests ledger → tables
 (same write-through pattern), (2) `packData()` → repository reads for the
-pack itself. No Redis, queues or circuit breakers are claimed: the hot
-path is in-process and sub-millisecond, and the L0–L4 degradation ladder
-is implemented and demonstrable in Judge mode.
+pack itself. No Redis or external broker is claimed: slow, fallible work
+runs through the in-process execution queue (`src/lib/execution/queue.ts`)
+with retry/backoff, dead-lettering and per-target circuit breakers, durable
+over the same journal. The hot path is in-process and sub-millisecond, and
+the L0–L4 degradation ladder is implemented and demonstrable in Judge mode.
 
 ## 2. Integration contracts (§9) — seams built, adapters simulated
 
@@ -88,9 +90,11 @@ A connector framework now exists (`src/lib/connectors/framework.ts`):
 | Learning / facilities | Steps with `ownerGroup` | Not adapted yet — same seam |
 
 **What is deliberately not claimed:** live connectivity to Emirates
-systems, scheduled/queued sync with retry/backoff (the caller owns retry
-under at-least-once semantics; the dead-letter list is the reconciliation
-surface), and any connector that has not been pointed at a real tenant.
+systems, a distributed broker (the execution queue and its worker are
+in-process; replacing the storage and worker loop with Redis/SQS does not
+change call sites), and any connector that has not been pointed at a real
+tenant. Retry/backoff, dead-lettering and circuit breaking for queued syncs
+ARE implemented (`src/lib/execution/queue.ts`).
 
 Event ingestion contract (`POST /api/v1/admin/events` and the webhook): at-least-once
 delivery is safe — exact redeliveries (same `id` + `payloadHash`) collapse;
@@ -123,6 +127,7 @@ route calls `guard()` first and appends an audit row.
 | `GET/POST /api/v1/admin/connectors` | `admin.events` | List connectors + health / run one (`dryRun` supported) |
 | `POST /api/v1/integrations/<id>/webhook` | webhook HMAC (no session) | Machine front door; signature-verified, replay-windowed |
 | `GET /api/v1/admin/workflows/map` | `admin.workflows` | The live map exactly as the engine sees it (editor source) |
+| `GET /api/v1/requests/[id]/history` | `requests.read` (own ticket, or a role that can act on it) | The request's status history from the append-only lifecycle log, with the measured acknowledgement and resolution latency |
 | `POST /api/v1/auth/sso` | none (IdP-signed) | Federation completion; 501 unless configured |
 | `POST /api/v1/admin/replay` | (existing) | Deterministic as-of replay |
 
@@ -150,8 +155,12 @@ unset → 501, never open. Unit tests cover signature valid/tampered, stale
 timestamp, replay, group allow-listing, precedence and the disabled
 default. The HTTP choreography (redirect/ACS/state/nonce cookies) belongs
 to the deployment's reverse proxy or a vetted library; this module is the
-verification core that ACS calls. MFA remains an IdP-side control for
-`admin`/`judge` plus the existing fresh-reauth window for sensitive reads.
+verification core that ACS calls. MFA is delegated to the IdP and
+**enforced at this boundary**: an assertion mapping to `admin` or `judge`
+must carry an accepted `amr` value (`ASTROLABE_SSO_MFA_AMR`, default
+`mfa,otp,hwk,swk,passkey`) or the configured `acr`, or it is refused with
+`mfa_required`; `ASTROLABE_SSO_ALLOW_SINGLE_FACTOR_ADMIN=1` is the explicit
+opt-out. The fresh-reauth window still governs sensitive reads.
 
 **Provisioning/deprovisioning.** IdP group membership → role + scope on
 each sign-in; deprovisioning = remove the group (next sign-in fails the
@@ -193,8 +202,10 @@ statements the Me surface already renders per-field.
 | insights.stalls | | ✓ | | | ✓ | ✓ |
 | manager.cohort | | | ✓ | | ✓ | ✓ |
 | service_owner.inbox | | | | ✓ | ✓ | ✓ |
+| mobility.cases.read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| mobility.cases.write | ✓ | ✓ | ✓ | ✓ | ✓ | |
 | ops.dashboard | | ✓ | | ✓ | ✓ | ✓ |
-| admin.workflows / admin.policies / admin.events | | | | | ✓ | ✓ |
+| admin.workflows / admin.policies / admin.events / admin.execution | | | | | ✓ | ✓ |
 | admin | | | | | ✓ | ✓ |
 
 Row-level scope on top of the matrix: employees read only themselves;
@@ -216,6 +227,8 @@ denials tested against real handlers).
 | `AuditRow` | `privacy/audit.ts` | seq, actor, actorRole, action, subject, lawfulBasis, hash(prevHash…) |
 | `WorkflowVersion` | `ops/workflows.ts` | id, label, steps, snapshotHash, status, authorId, approverId, publishedAt, history[] |
 | `QuarantinedEvent` | `events/store.ts` | eventId, reason, detail, raw, quarantinedAt |
+| `JobRecord` | `execution/queue.ts` | id, kind, target, idempotencyKey, status, attempts/maxAttempts, nextAttemptAt, lastError, history[] |
+| `MobilityCase` | `mobility/cases.ts` | id, ref, employeeId, from/to role+department+location, targetDate, status, eligibility[], documents[], tasks[] (primary+backup), approvals[], history[], reassignCount |
 
 ## 7. Backup, recovery, release, incident response
 
@@ -227,10 +240,18 @@ denials tested against real handlers).
   `bash scripts/ci-smoke.sh https://astrolabe.svalley.tech`. If the edge
   container is recreated, re-attach networks and TLS volume ownership per
   the two recorded traps in `README.md` §2.
-- **Release**: merge to `main` → `scripts/deploy-vps.sh` builds the commit,
-  swaps the container, smoke-tests the public URL. Tagged `v*` publishes
-  `ghcr.io/brockuganda/astrolabe`. Rollback of a workflow *map* follows
-  HANDOVER §2; rollback of the *app* is redeploying the previous tag.
+- **Release**: a green push to `main` runs `pipeline.yml`: verify →
+  auto-version (conventional commits → semver tag + GitHub Release) →
+  deploy to the **staging slot** (`astrolabe-staging`, `127.0.0.1:3101`,
+  isolated data dir) and smoke-test it → the `production` Environment gate
+  (required reviewers, when configured) → `scripts/deploy-vps.sh` promotes
+  the same image to production, smoke-tests the public URL and rolls back on
+  failure → the deployment is recorded. Manually promoted tags
+  (`workflow_dispatch` with `tag`) are the rollback path, `skip_staging`
+  makes it immediate, and `dry_run` prints the target without touching the
+  host. Tagged `v*` pushes also publish `ghcr.io/brockuganda/astrolabe`.
+  Rollback of a workflow *map* follows HANDOVER §2; rollback of the *app* is
+  promoting the previous tag.
 - **Incident response**: kill switches in Admin (AI compose, semantic
   cache, pulse capture, auto-draft escalation, manager view, analytics
   rollup, Arabic locale, judge mode) degrade features without touching the

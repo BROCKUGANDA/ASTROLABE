@@ -17,6 +17,12 @@ import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { guard } from "@/lib/privacy/guard";
 import { serviceRequests, employees, type RequestType, type Owner } from "@/lib/data/pack";
+import {
+  activeDirectory,
+  backupFor,
+  ownerAvailability,
+  personById,
+} from "@/lib/requests/directory";
 import { INTAKE_SCHEMAS } from "@/lib/actions/actions";
 import { engineNow } from "@/lib/engine/engine";
 import {
@@ -26,13 +32,8 @@ import {
   intakeRecordFor,
   noteDuplicate,
 } from "@/lib/requests/intake";
-import {
-  rateLimit,
-  getClientIp,
-  buildIdentifier,
-  formatRetrySeconds,
-  RATE_LIMITS,
-} from "@/lib/rate-limit";
+import { RATE_LIMITS } from "@/lib/rate-limit";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -63,8 +64,30 @@ export async function GET(req: NextRequest) {
       ? `${page[page.length - 1].openedAt}|${page[page.length - 1].id}`
       : null;
 
+  // Owner availability (flagship directive §7): when the named owner is away,
+  // the request carries who is covering it. A queue that names an absent
+  // person without saying so is a queue an operator reads as unattended.
+  const directory = activeDirectory();
+  const asOf = engineNow();
+  const withCover = page.map((r) => {
+    const status = ownerAvailability(directory, r.assignee, asOf);
+    if (status.available) return r;
+    const cover = backupFor(directory, r.assignee);
+    return {
+      ...r,
+      cover: {
+        ownerId: r.assignee,
+        ownerName: personById(r.assignee)?.name ?? r.assignee,
+        coveringId: cover?.id ?? null,
+        coveringName: cover?.name ?? null,
+        until: status.until,
+        reason: status.reason,
+      },
+    };
+  });
+
   return success(
-    { items: page, nextCursor },
+    { items: withCover, nextCursor },
     {
       servedFrom: "live",
       asOf: new Date().toISOString(),
@@ -93,34 +116,11 @@ export async function POST(req: NextRequest) {
   }
 
   // Rate limit BEFORE we resolve the owner / mutate state (PRD §19).
-  // Scope: "requests" — 10 / hour per (ip + employeeId).
-  const ip = getClientIp(req);
-  const userId =
-    typeof body.employeeId === "string" && body.employeeId.length > 0 ? body.employeeId : null;
-  const rlId = buildIdentifier("requests", ip, userId);
-  const rl = rateLimit(rlId, RATE_LIMITS.requests.limit, RATE_LIMITS.requests.windowMs);
-  if (!rl.success) {
-    const retrySec = formatRetrySeconds(rl.resetAt);
-    logger.warn("requests rate-limited", {
-      rlId,
-      retrySec,
-      requestId: req.headers.get("x-request-id") ?? undefined,
-    });
-    const res = error(
-      "E_RATE_LIMIT",
-      "Too many requests submitted. Please wait before opening another.",
-      429,
-      {
-        hint: `Try again in ${retrySec} seconds`,
-        retryable: true,
-      },
-    );
-    res.headers.set("Retry-After", String(retrySec));
-    res.headers.set("X-RateLimit-Remaining", "0");
-    res.headers.set("X-RateLimit-Reset", String(Math.ceil(rl.resetAt / 1000)));
-    res.headers.set("X-RateLimit-Limit", String(RATE_LIMITS.requests.limit));
-    return res;
-  }
+  // Scope: "requests" — 10 / hour, keyed on the signed session. The body's
+  // employeeId used to be the key, which let a caller buy a fresh budget by
+  // editing JSON; the session subject is the identity the server already trusts.
+  const rl = enforceRateLimit(req, "requests", RATE_LIMITS.requests, auth.session.sub);
+  if (!rl.ok && rl.response) return rl.response;
 
   const employeeId = body.employeeId ?? "";
   const type = body.type as RequestType | undefined;
@@ -131,28 +131,28 @@ export async function POST(req: NextRequest) {
 
   if (!employeeId) {
     const res = error("E_VALIDATION", "`employeeId` is required", 422);
-    res.headers.set("X-RateLimit-Remaining", String(rl.remaining));
+    res.headers.set("X-RateLimit-Remaining", String(rl.result.remaining));
     return res;
   }
   if (!type) {
     const res = error("E_VALIDATION", "`type` is required", 422, {
       hint: "One of: it_kit, system_access, visa, relocation, payroll, training, facilities, manager_handover",
     });
-    res.headers.set("X-RateLimit-Remaining", String(rl.remaining));
+    res.headers.set("X-RateLimit-Remaining", String(rl.result.remaining));
     return res;
   }
 
   const employee = employees.find((e) => e.id === employeeId);
   if (!employee) {
     const res = error("E_NOT_FOUND", `Employee ${employeeId} not found`, 404);
-    res.headers.set("X-RateLimit-Remaining", String(rl.remaining));
+    res.headers.set("X-RateLimit-Remaining", String(rl.result.remaining));
     return res;
   }
 
   const schema = INTAKE_SCHEMAS[type];
   if (!schema) {
     const res = error("E_VALIDATION", `Unknown request type '${type}'`, 422);
-    res.headers.set("X-RateLimit-Remaining", String(rl.remaining));
+    res.headers.set("X-RateLimit-Remaining", String(rl.result.remaining));
     return res;
   }
 
@@ -170,7 +170,7 @@ export async function POST(req: NextRequest) {
     const res = error("E_VALIDATION", `Missing required fields: ${missing.join(", ")}`, 422, {
       hint: `Required fields for '${type}' are defined in INTAKE_SCHEMAS.`,
     });
-    res.headers.set("X-RateLimit-Remaining", String(rl.remaining));
+    res.headers.set("X-RateLimit-Remaining", String(rl.result.remaining));
     return res;
   }
 
@@ -188,8 +188,8 @@ export async function POST(req: NextRequest) {
     asOf: engineNow(),
   });
   const rateHeaders = (res: ReturnType<typeof success>) => {
-    res.headers.set("X-RateLimit-Remaining", String(rl.remaining));
-    res.headers.set("X-RateLimit-Reset", String(Math.ceil(rl.resetAt / 1000)));
+    res.headers.set("X-RateLimit-Remaining", String(rl.result.remaining));
+    res.headers.set("X-RateLimit-Reset", String(Math.ceil(rl.result.resetAt / 1000)));
     res.headers.set("X-RateLimit-Limit", String(RATE_LIMITS.requests.limit));
     return res;
   };
@@ -318,6 +318,17 @@ export async function POST(req: NextRequest) {
           rung: resolution.rung,
           fallbackUsed: resolution.fallbackUsed,
           directoryVersion: resolution.directoryVersion,
+          // When the primary owner is away, the named backup covers. Both are
+          // named, so the employee can see who is handling it and why, and the
+          // absence is legible instead of looking like a routing mistake.
+          cover: resolution.cover
+            ? {
+                primaryId: resolution.cover.primaryId,
+                coveringId: resolution.cover.coveringId,
+                until: resolution.cover.until,
+                reason: resolution.cover.reason,
+              }
+            : null,
         },
       },
       {

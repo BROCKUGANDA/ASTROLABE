@@ -46,15 +46,19 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** Deep-clone + redact any value whose key looks like a secret. */
-function redact(value: unknown): unknown {
+/**
+ * Deep-clone + redact any value whose key looks like a secret. Exported so
+ * every surface that shows an operator a raw payload (Event Centre dead
+ * letters, admin drawers) applies the same rule the logger applies.
+ */
+export function redactSecrets(value: unknown): unknown {
   if (Array.isArray(value)) {
-    return value.map(redact);
+    return value.map(redactSecrets);
   }
   if (isPlainObject(value)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = SECRET_KEY_PATTERN.test(k) ? "[REDACTED]" : redact(v);
+      out[k] = SECRET_KEY_PATTERN.test(k) ? "[REDACTED]" : redactSecrets(v);
     }
     return out;
   }
@@ -104,7 +108,7 @@ function emit(level: LogLevel, message: string, meta?: LogMeta): void {
   const requestId = metaRequestId ?? ctxRequestId;
 
   // Redact metadata, then strip requestId so it is not duplicated in the body.
-  const redactedMeta: LogMeta = meta ? (redact(meta) as LogMeta) : {};
+  const redactedMeta: LogMeta = meta ? (redactSecrets(meta) as LogMeta) : {};
   const bodyMeta: LogMeta = { ...redactedMeta };
   delete bodyMeta.requestId;
 

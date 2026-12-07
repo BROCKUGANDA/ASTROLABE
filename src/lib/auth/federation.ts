@@ -51,6 +51,12 @@ export interface SsoConfig {
   groupMap: Record<string, ActorRole>;
   /** If non-empty, the subject must be in at least one of these groups. */
   allowedGroups: string[];
+  /** AMR values that count as multi-factor for privileged roles. */
+  mfaAmrValues: string[];
+  /** ACR value that counts as multi-factor (when the IdP uses ACR, not AMR). */
+  mfaAcrValue: string | null;
+  /** Admin/judge assertions must prove MFA. Off only by explicit config. */
+  requireMfaForPrivileged: boolean;
 }
 
 const VALID_ROLES: ActorRole[] = ["employee", "hrbp", "manager", "service_owner", "admin", "judge"];
@@ -93,6 +99,14 @@ export function ssoConfig(env: NodeJS.ProcessEnv = process.env): SsoConfig | nul
     roleClaim: env.ASTROLABE_SSO_ROLE_CLAIM || "groups",
     groupMap,
     allowedGroups,
+    mfaAmrValues: (env.ASTROLABE_SSO_MFA_AMR || "mfa,otp,hwk,swk,passkey")
+      .split(",")
+      .map((v) => v.trim().toLowerCase())
+      .filter(Boolean),
+    mfaAcrValue: env.ASTROLABE_SSO_MFA_ACR || null,
+    // A second factor is required for admin/judge by default; the opt-out is
+    // explicit and named so nobody disables it by forgetting to configure it.
+    requireMfaForPrivileged: env.ASTROLABE_SSO_ALLOW_SINGLE_FACTOR_ADMIN !== "1",
   };
 }
 
@@ -111,6 +125,10 @@ export interface VerifiedAssertion {
   issuedAt: number | null;
   /** Unique assertion/token id, for replay detection. */
   assertionId: string | null;
+  /** Authentication methods the IdP asserted (RFC 8176), when sent. */
+  amr?: string[];
+  /** Authentication context class, when the IdP uses ACR instead of AMR. */
+  acr?: string | null;
 }
 
 export type VerifyResult =
@@ -160,11 +178,27 @@ export function resetReplayCache(): void {
 /* ── Claims → session ─────────────────────────────────────────────────── */
 
 export type FederationFailure =
-  "not_configured" | "no_groups" | "not_allowlisted" | "no_role_mapping" | "replay";
+  | "not_configured"
+  | "no_groups"
+  | "not_allowlisted"
+  | "no_role_mapping"
+  | "mfa_required"
+  | "replay";
 
 export type FederationResult =
   | { ok: true; session: Session; role: ActorRole; mappedFrom: string }
   | { ok: false; reason: FederationFailure };
+
+/** Does this assertion prove a second factor under the deployment's config? */
+export function isMfaAssertion(
+  assertion: VerifiedAssertion,
+  config: Pick<SsoConfig, "mfaAmrValues" | "mfaAcrValue">,
+): boolean {
+  const amr = (assertion.amr ?? []).map((v) => v.toLowerCase());
+  if (amr.some((v) => config.mfaAmrValues.includes(v))) return true;
+  if (config.mfaAcrValue && assertion.acr === config.mfaAcrValue) return true;
+  return false;
+}
 
 /**
  * Map verified claims onto the internal session contract. Role comes from
@@ -173,6 +207,11 @@ export type FederationResult =
  * for employees/managers (cohort scope resolved by the caller that has the
  * employee directory; here we issue the base scope and let the session
  * carry the group list for HRBP/manager resolution).
+ *
+ * A privileged role (admin/judge) additionally requires proof of a second
+ * factor: MFA is delegated to the IdP, and this is where that delegation is
+ * checked. Without an accepted AMR/ACR value the assertion is refused
+ * (`mfa_required`) rather than downgraded to a weaker role.
  */
 export function sessionFromAssertion(
   assertion: VerifiedAssertion,
@@ -200,6 +239,14 @@ export function sessionFromAssertion(
     }
   }
   if (!role) return { ok: false, reason: "no_role_mapping" };
+
+  if (
+    (role === "admin" || role === "judge") &&
+    config.requireMfaForPrivileged &&
+    !isMfaAssertion(assertion, config)
+  ) {
+    return { ok: false, reason: "mfa_required" };
+  }
 
   if (!checkAndRecordAssertion(assertion.assertionId, now)) {
     return { ok: false, reason: "replay" };

@@ -11,6 +11,8 @@
  *   Ask         — 30 / 5 min   per user
  *   Requests    — 10 / hour    per user
  *   Escalations — 5  / day     per user
+ *   Consent     — 20 / hour    per user
+ *   Pulse       — 10 / hour    per user
  *   General API — 300 / min    per IP
  */
 
@@ -122,6 +124,10 @@ export const RATE_LIMITS = {
   requests: { limit: 10, windowMs: 60 * 60 * 1000 },
   /** 5 escalations per day per user (PRD §19) */
   escalations: { limit: 5, windowMs: 24 * 60 * 60 * 1000 },
+  /** 20 consent changes per hour per user — a preference, not a stream */
+  consent: { limit: 20, windowMs: 60 * 60 * 1000 },
+  /** 10 pulse answers per hour per user (the domain already allows one per stage/day) */
+  pulse: { limit: 10, windowMs: 60 * 60 * 1000 },
   /** 300 general API calls per minute per IP (PRD §19) */
   general: { limit: 300, windowMs: 60 * 1000 },
 } as const;

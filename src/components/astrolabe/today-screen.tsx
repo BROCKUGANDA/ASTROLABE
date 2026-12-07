@@ -32,6 +32,7 @@ import { SlaChip, CitationChip, type Band as BandT } from "@/components/astrolab
 import { PressScale, RevealOnScroll, Tilt3D } from "@/components/astrolabe/micro-interactions";
 import { Astrolabe3D } from "@/components/three/astrolabe";
 import { VerdictCard, type VerdictSignal } from "@/components/astrolabe/verdict-card";
+import { MobilityEmployeePanel } from "@/components/astrolabe/mobility-employee-panel";
 import { stages as ALL_STAGES, owners as ALL_OWNERS, NOW as PACK_NOW } from "@/lib/data/pack";
 import { generateIcs, type IcsEvent } from "@/lib/utils/ics";
 import { cn } from "@/lib/utils";
@@ -219,9 +220,9 @@ function TodaySkeleton() {
   return (
     <div className="space-y-6" aria-hidden="true">
       <div className="ast-card p-6 h-32 ast-shimmer rounded-[14px]" />
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-7 ast-card p-6 h-72 ast-shimmer rounded-[14px]" />
-        <div className="lg:col-span-5 ast-card p-6 h-72 ast-shimmer rounded-[14px]" />
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+        <div className="md:col-span-7 ast-card p-6 h-72 ast-shimmer rounded-[14px]" />
+        <div className="md:col-span-5 ast-card p-6 h-72 ast-shimmer rounded-[14px]" />
       </div>
       <div className="ast-card p-6 h-16 ast-shimmer rounded-[14px]" />
       <div className="ast-card p-6 h-40 ast-shimmer rounded-[14px]" />
@@ -310,7 +311,7 @@ function HeroStrip({ data }: { data: JourneyMeData }) {
         style={{ background: "var(--g-veil)" }}
       />
 
-      <div className="relative grid grid-cols-1 lg:grid-cols-[1fr_220px] gap-4 p-5 sm:p-6">
+      <div className="relative grid grid-cols-1 md:grid-cols-[1fr_160px] lg:grid-cols-[1fr_220px] gap-4 p-5 sm:p-6">
         <div className="flex flex-col gap-4 min-w-0">
           {/* Sticky stage chip + day */}
           <div className="flex items-start flex-wrap gap-2">
@@ -391,9 +392,9 @@ function HeroStrip({ data }: { data: JourneyMeData }) {
           </div>
         </div>
 
-        {/* 3D mini-astrolabe — desktop only, sized by this box */}
+        {/* 3D mini-astrolabe — tablet and desktop, sized by this box */}
         <div
-          className="hidden lg:block relative h-[168px] w-[168px] place-self-end"
+          className="relative hidden h-[140px] w-[140px] place-self-end overflow-hidden md:block lg:h-[168px] lg:w-[168px]"
           aria-hidden="true"
         >
           <Astrolabe3D spin />
@@ -671,7 +672,7 @@ function LateItemsPanel({ data }: { data: JourneyMeData }) {
   );
 
   return (
-    <section className="ast-card p-5 sm:p-6 lg:col-span-5" aria-label="Late items">
+    <section className="ast-card p-5 sm:p-6 md:col-span-5" aria-label="Late items">
       <div className="flex items-center gap-2 mb-4">
         <Ban className="w-4 h-4" strokeWidth={1.75} style={{ color: "var(--status-friction)" }} />
         <h3
@@ -1549,12 +1550,8 @@ export function TodayScreen() {
   /* Render ---------------------------------------------------- */
 
   return (
-    <div
-      dir={dir}
-      className="min-h-screen flex flex-col"
-      style={{ background: "var(--surface-0)" }}
-    >
-      <main className="flex-1 w-full max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+    <div dir={dir} className="min-h-dvh flex flex-col" style={{ background: "var(--surface-0)" }}>
+      <div className="flex-1 w-full max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
         {loading ? (
           <TodaySkeleton />
         ) : error ? (
@@ -1576,8 +1573,8 @@ export function TodayScreen() {
               locale={locale}
             />
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <Tilt3D maxDeg={3} className="lg:col-span-7">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <Tilt3D maxDeg={3} className="md:col-span-7">
                 <NextBestStepCard data={data} onStart={handleStartStep} />
               </Tilt3D>
               <LateItemsPanel data={data} />
@@ -1586,6 +1583,8 @@ export function TodayScreen() {
             <StageRail data={data} />
 
             <ComingUp data={data} />
+
+            <MobilityEmployeePanel employeeId={employeeId} compact />
 
             <PulseCard
               employeeId={employeeId}
@@ -1605,7 +1604,7 @@ export function TodayScreen() {
             </p>
           </>
         ) : null}
-      </main>
+      </div>
     </div>
   );
 }

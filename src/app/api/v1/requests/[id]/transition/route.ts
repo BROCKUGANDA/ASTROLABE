@@ -26,6 +26,10 @@ import { success, error } from "@/lib/api/envelope";
 import { serviceRequests, type ServiceRequest, type ReturnQuestion } from "@/lib/data/pack";
 import { canTransition } from "@/lib/actions/actions";
 import { persistRequest } from "@/lib/requests/ledger";
+import { recordRequestEvent, type RequestLifecycleKind } from "@/lib/requests/lifecycle";
+import { guard } from "@/lib/privacy/guard";
+import { isAllowed } from "@/lib/privacy/access";
+import { appendAudit } from "@/lib/privacy/audit";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +52,12 @@ const VALID_STATUSES: ReadonlySet<ServiceRequest["status"]> = new Set([
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const start = Date.now();
   const { id } = await params;
+
+  // Any signed session may read its own request; only the owner of the record
+  // or a role holding requests.transition may change it. Without this the
+  // route was an unauthenticated mutation site for request status and counts.
+  const auth = await guard(req, "requests.read");
+  if (!auth.ok) return auth.response;
 
   let body: {
     to?: string;
@@ -86,6 +96,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const request = serviceRequests.find((r) => r.id === id);
   if (!request) {
     return error("E_NOT_FOUND", `Service request ${id} not found`, 404);
+  }
+
+  const ownsRecord =
+    auth.session.role === "employee" && auth.session.scope.includes(request.employeeId);
+  if (!ownsRecord && !isAllowed(auth.session.role, "requests.transition")) {
+    return error("E_FORBIDDEN", "This request is outside your authority.", 403, {
+      hint: "An employee may act on their own request; a service role needs requests.transition.",
+      retryable: false,
+    });
   }
 
   const from = request.status;
@@ -152,6 +171,34 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (to === "returned") request.returnCount += 1;
   }
   persistRequest(request);
+
+  // The lifecycle log is the request's history (flagship directive §6/§8).
+  // It is written here and only here, next to the status change it explains,
+  // so acknowledgement and resolution latency can be measured instead of
+  // declared unmeasurable. A replay (from === to) writes nothing.
+  if (from !== to) {
+    recordRequestEvent({
+      requestId: request.id,
+      employeeId: request.employeeId,
+      ownerGroup: request.ownerGroup,
+      kind: to as RequestLifecycleKind,
+      fromStatus: from,
+      actorId: auth.session.sub,
+      actorLabel: auth.session.name ?? auth.session.sub,
+      note:
+        to === "returned" && request.returnQuestion
+          ? request.returnQuestion.question
+          : undefined,
+    });
+  }
+
+  appendAudit({
+    actor: auth.session.sub,
+    actorRole: auth.session.role,
+    action: `requests.transition:${from}->${to}`,
+    subject: request.employeeId,
+    lawfulBasis: auth.session.role === "employee" ? "contract_necessary" : "legitimate_interests",
+  });
 
   return success(
     {

@@ -9,17 +9,24 @@
  */
 import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
-import { NOW } from "@/lib/data/pack";
+import { NOW, employees } from "@/lib/data/pack";
+import { guard, subjectGuard } from "@/lib/privacy/guard";
 import {
+  deliveryLog,
   getNotifications,
+  getPreferences,
   isKillSwitchOn,
+  pendingDigestItems,
   type NotificationsEnvelope,
 } from "@/lib/notifications/store";
+import { QUIET_HOURS, isOnLeave, isWithinQuietHours } from "@/lib/notifications/policy";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const start = Date.now();
+  const auth = await guard(req, "notifications.read");
+  if (!auth.ok) return auth.response;
   const employeeId = req.nextUrl.searchParams.get("employeeId");
 
   if (!employeeId) {
@@ -28,13 +35,26 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  const employee = employees.find((e) => e.id === employeeId);
+  if (!employee) {
+    return error("E_NOT_FOUND", `Employee ${employeeId} not found`, 404);
+  }
+  const subject = subjectGuard(auth.session, employeeId, "notifications.read");
+  if (!subject.ok) return subject.response;
+  const quiet = { ...QUIET_HOURS, tz: employee?.timezone ?? QUIET_HOURS.tz };
+  const preferences = getPreferences(employeeId);
   const items = getNotifications(employeeId);
 
   const payload: NotificationsEnvelope = {
     items,
-    quietHours: { start: "22:00", end: "07:00", tz: "Asia/Dubai" },
+    quietHours: quiet,
     killSwitch: isKillSwitchOn(),
-    digest: { enabled: true, scheduledAt: "08:00" },
+    digest: { enabled: preferences.digest, scheduledAt: "08:00" },
+    preferences,
+    pendingDigest: pendingDigestItems(employeeId).length,
+    quietHoursActive: isWithinQuietHours(NOW, quiet),
+    onLeave: isOnLeave(NOW, employee?.leaveWindows),
+    deliveryLog: deliveryLog(employeeId).slice(0, 20),
   };
 
   return success(payload, {

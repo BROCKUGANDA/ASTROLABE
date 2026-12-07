@@ -18,11 +18,15 @@ import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { employees } from "@/lib/data/pack";
 import { assess, type Assessment } from "@/lib/engine/engine";
+import { guard } from "@/lib/privacy/guard";
+import { appendAudit } from "@/lib/privacy/audit";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
+  const auth = await guard(req, "admin");
+  if (!auth.ok) return auth.response;
 
   let body: { asOf?: string; employeeIds?: string[] };
   try {
@@ -57,6 +61,15 @@ export async function POST(req: NextRequest) {
   }
 
   const results: Assessment[] = targetEmployees.map((e) => assess(e, asOf));
+
+  appendAudit({
+    actor: auth.session.sub,
+    actorRole: auth.session.role,
+    action: "admin.replay.run",
+    subject: requestedIds.length ? requestedIds.join(",") : "all-employees",
+    lawfulBasis: "legitimate_interests",
+    purpose: "deterministic_replay",
+  });
 
   const jobId = `replay-${Date.now().toString(36)}`;
 

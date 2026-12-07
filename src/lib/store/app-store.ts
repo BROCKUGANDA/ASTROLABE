@@ -17,7 +17,7 @@ export interface AppState {
   currentEmployeeId: string; // for employee view + judge scenario switcher
   locale: Locale;
   view: View;
-  hrbpView: "queue" | "employee" | "stalls";
+  hrbpView: "queue" | "employee" | "stalls" | "mobility";
   managerView: "cohort" | "my_steps" | "compare";
   judgeView: "scenarios" | "trace" | "degraded" | "backtest";
 

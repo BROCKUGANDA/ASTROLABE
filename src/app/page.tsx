@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   motion,
   AnimatePresence,
@@ -29,6 +29,7 @@ import {
   Server,
   HelpCircle,
   UserCircle,
+  MoreHorizontal,
 } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
 import { ensureSession, invalidateSession, type ConsoleRole } from "@/lib/session-client";
@@ -50,6 +51,13 @@ import { NotificationsBell } from "@/components/astrolabe/notifications-bell";
 import { ConstellationBg } from "@/components/astrolabe/constellation-bg";
 import { PolicySearchModal } from "@/components/astrolabe/policy-search";
 import { GlobalSearchModal } from "@/components/astrolabe/global-search";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
 
 type View = "today" | "journey" | "ask" | "requests" | "me" | "help" | "profile";
 type Role = "employee" | "hrbp" | "manager" | "judge" | "admin" | "service_owner";
@@ -65,10 +73,14 @@ const EMPLOYEE_TABS: {
   { id: "journey", label: "Journey", labelAr: "الرحلة", Icon: Map, hint: "Full map & history" },
   { id: "ask", label: "Ask", labelAr: "اسأل", Icon: MessageSquare, hint: "Cited policy answers" },
   { id: "requests", label: "Requests", labelAr: "الطلبات", Icon: Inbox, hint: "Status & intake" },
-  { id: "me", label: "Me", labelAr: "حسابي", Icon: User, hint: "Consent & data" },
-  { id: "profile", label: "Profile", labelAr: "ملفي", Icon: UserCircle, hint: "Your details" },
+  { id: "profile", label: "My profile", labelAr: "ملفي", Icon: UserCircle, hint: "Your details" },
+  { id: "me", label: "Privacy", labelAr: "الخصوصية", Icon: User, hint: "Consent, data & trust" },
   { id: "help", label: "Help", labelAr: "مساعدة", Icon: HelpCircle, hint: "Guides & support" },
 ];
+
+// The phone bottom bar carries the five destinations an employee touches daily;
+// Profile and Help live one tap away in the "More" sheet.
+const MOBILE_TABS = EMPLOYEE_TABS.filter((t) => t.id !== "profile" && t.id !== "help");
 
 const ROLES: { id: Role; label: string; labelAr: string; Icon: typeof Compass; accent: string }[] =
   [
@@ -110,6 +122,10 @@ const EMPLOYEES = [
   { id: "E-1047", name: "Nadia Haddad", journey: "Onboarding · Visa stalled", loc: "DXB" },
 ];
 
+// Injected by the Docker build from the release tag (see Dockerfile and
+// scripts/deploy-vps.sh); the fallback keeps local dev honest.
+const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "1.0.0";
+
 export default function Home() {
   const view = useAppStore((s) => s.view);
   const setView = useAppStore((s) => s.setView);
@@ -127,6 +143,30 @@ export default function Home() {
 
   const dir = locale === "ar" ? "rtl" : "ltr";
   const [scrolled, setScrolled] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  // Publish the header's real height as --app-header-h. It differs per
+  // breakpoint (56px brand row on phones, tab strip on tablet/desktop) and
+  // grows with the degraded-mode banner, so a hardcoded token left the
+  // Journey rails pinned a few pixels under it. Observing the element keeps
+  // every sticky offset exact at any width, zoom or banner state.
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const apply = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 0) document.documentElement.style.setProperty("--app-header-h", `${h}px`);
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    window.addEventListener("orientationchange", apply);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("orientationchange", apply);
+    };
+  }, []);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 60);
@@ -174,7 +214,9 @@ export default function Home() {
   return (
     <div
       dir={dir}
-      className={`flex min-h-screen flex-col ${projectorMode ? "projector" : ""}`}
+      className={`flex min-h-dvh flex-col ${projectorMode ? "projector" : ""} ${
+        role === "employee" ? "pb-[var(--bottom-nav-h)] md:pb-0" : ""
+      }`}
       style={{ color: "var(--text-hi)" }}
     >
       {/* ========== CONSTELLATION BACKGROUND (fixed, behind everything) ========== */}
@@ -182,7 +224,8 @@ export default function Home() {
 
       {/* ========== HEADER ========== */}
       <header
-        className="sticky top-0 z-40 backdrop-blur-xl transition-all"
+        ref={headerRef}
+        className="ast-safe-top sticky top-0 z-40 backdrop-blur-xl transition-all"
         style={{
           background: scrolled ? "rgba(11,17,28,0.94)" : "rgba(11,17,28,0.70)",
           borderBottom: `1px solid ${scrolled ? "var(--border)" : "transparent"}`,
@@ -191,19 +234,19 @@ export default function Home() {
         {/* UAE flag accent stripe — 2px at the very top */}
         <div className="ast-uae-stripe h-[2px] w-full" aria-hidden="true" />
 
-        {/* Row 1: Brand + Tools (h-16, spacious) */}
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center gap-4">
+        {/* Row 1: Brand + Tools (h-14 on phones, h-16 on tablet/desktop) */}
+        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 h-14 md:h-16 flex items-center gap-3 md:gap-4">
           {/* Brand */}
           <button
             onClick={() => {
               setRole("employee");
               setView("today");
             }}
-            className="ast-focus flex items-center gap-3 group shrink-0"
+            className="ast-focus flex items-center gap-2 sm:gap-3 group shrink-0"
             aria-label="ASTROLABE home"
           >
             <div
-              className="relative flex items-center justify-center w-10 h-10 rounded-full transition-transform group-hover:rotate-12"
+              className="relative flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full transition-transform group-hover:rotate-12"
               style={{
                 background:
                   "radial-gradient(circle at 30% 30%, rgba(22,154,165,0.40), rgba(11,17,28,0.4))",
@@ -243,7 +286,7 @@ export default function Home() {
           <div className="flex-1" />
 
           {/* Tools cluster — right aligned, generous gap */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Command palette trigger */}
             <button
               onClick={() => setCommandPalette(true)}
@@ -275,7 +318,7 @@ export default function Home() {
               aria-pressed={projectorMode}
               aria-label="Projector mode"
               title="Projector mode"
-              className="ast-focus inline-flex items-center justify-center h-9 w-9 rounded-full transition-colors"
+              className="ast-focus hidden md:inline-flex items-center justify-center h-9 w-9 rounded-full transition-colors"
               style={{
                 background: projectorMode ? "var(--accent-500)" : "var(--surface-2)",
                 color: projectorMode ? "var(--surface-0)" : "var(--text-mid)",
@@ -303,10 +346,10 @@ export default function Home() {
         </div>
 
         {/* Row 2: View tabs (employee) OR Role switcher (other roles) */}
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 pb-3">
+        <div className="hidden md:block max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 pb-3">
           {role === "employee" ? (
             <nav
-              className="flex items-center gap-1 p-1.5 rounded-full overflow-x-auto"
+              className="ast-scroll-x flex items-center gap-1 p-1.5 rounded-full overflow-x-auto"
               style={{
                 background: "var(--surface-2)",
                 border: "1px solid var(--border)",
@@ -347,9 +390,9 @@ export default function Home() {
           ) : null}
         </div>
 
-        {/* Row 3: Role switcher + scenario picker */}
-        <div className="border-t" style={{ borderColor: "var(--border-soft)" }}>
-          <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center gap-2 overflow-x-auto">
+        {/* Row 3: Role switcher + scenario picker (tablet and up) */}
+        <div className="hidden md:block border-t" style={{ borderColor: "var(--border-soft)" }}>
+          <div className="ast-scroll-x max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center gap-2 overflow-x-auto">
             <span
               className="text-[10px] uppercase tracking-[0.14em] mr-1 whitespace-nowrap shrink-0"
               style={{ color: "var(--text-lo)" }}
@@ -404,6 +447,59 @@ export default function Home() {
                   ))}
                 </select>
               </div>
+            )}
+          </div>
+        </div>
+
+        {/* Row 3 (phones): the pill rows above are desktop-only. Seven tabs plus
+            six roles would pin roughly 180px of chrome to the top of a 667px
+            screen, so phones get one compact bar and a bottom tab bar. Both
+            pickers stay native selects — the whole demo set remains reachable. */}
+        <div className="md:hidden border-t" style={{ borderColor: "var(--border-soft)" }}>
+          <div className="px-4 h-12 flex items-center gap-2">
+            <label htmlFor="mobile-role" className="sr-only">
+              {locale === "ar" ? "الوضع" : "Console role"}
+            </label>
+            <select
+              id="mobile-role"
+              value={role}
+              onChange={(e) => setRole(e.target.value as Role)}
+              className="ast-focus h-9 min-w-0 flex-1 rounded-full px-3"
+              style={{
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                color: "var(--text-hi)",
+              }}
+            >
+              {ROLES.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {locale === "ar" ? r.labelAr : r.label}
+                </option>
+              ))}
+            </select>
+            {(role === "employee" || role === "judge") && (
+              <>
+                <label htmlFor="mobile-scenario" className="sr-only">
+                  {locale === "ar" ? "السيناريو" : "Employee scenario"}
+                </label>
+                <select
+                  id="mobile-scenario"
+                  value={employeeId}
+                  onChange={(e) => setEmployee(e.target.value)}
+                  className="ast-focus h-9 min-w-0 flex-1 rounded-full px-3 tabular"
+                  style={{
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--border)",
+                    color: "var(--text-hi)",
+                  }}
+                >
+                  {EMPLOYEES.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.name}
+                    </option>
+                  ))}
+                </select>
+              </>
             )}
           </div>
         </div>
@@ -499,6 +595,70 @@ export default function Home() {
 
       {/* ========== FLOATING QUICK-ACTION ORB (employee only) ========== */}
       {role === "employee" && <QuickActionOrb />}
+
+      {/* ========== MOBILE PRIMARY NAVIGATION (phones) ==========
+          Five destinations plus a "More" sheet. The desktop tab strip is
+          hidden below md, so the sticky header stays ~100px on a phone and
+          the thumb gets the four things an employee checks on the move. */}
+      {role === "employee" && (
+        <nav
+          className="ast-bottomnav fixed inset-x-0 bottom-0 z-40 md:hidden"
+          aria-label={locale === "ar" ? "التنقل الرئيسي" : "Primary navigation"}
+        >
+          <ul className="mx-auto flex max-w-[520px] items-stretch">
+            {MOBILE_TABS.map((t) => {
+              const Icon = t.Icon;
+              const isActive = view === t.id;
+              return (
+                <li key={t.id} className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setView(t.id)}
+                    aria-current={isActive ? "page" : undefined}
+                    className="ast-focus relative flex min-h-[56px] w-full flex-col items-center justify-center gap-1 px-1 py-1.5"
+                    style={{ color: isActive ? "var(--brand-400)" : "var(--text-lo)" }}
+                  >
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-x-0 top-0 mx-auto h-[2px] w-7 rounded-full"
+                        style={{
+                          background: "var(--accent-500)",
+                          boxShadow: "0 0 8px rgba(201,162,39,0.45)",
+                        }}
+                      />
+                    )}
+                    <Icon className="h-[18px] w-[18px]" strokeWidth={isActive ? 2 : 1.75} />
+                    <span className="w-full truncate text-center text-[10px] font-medium leading-none">
+                      {locale === "ar" ? t.labelAr : t.label}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+            <li className="min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => setMoreOpen(true)}
+                aria-expanded={moreOpen}
+                aria-haspopup="dialog"
+                className="ast-focus relative flex min-h-[56px] w-full flex-col items-center justify-center gap-1 px-1 py-1.5"
+                style={{
+                  color:
+                    view === "profile" || view === "help" || moreOpen
+                      ? "var(--brand-400)"
+                      : "var(--text-lo)",
+                }}
+              >
+                <MoreHorizontal className="h-[18px] w-[18px]" strokeWidth={1.75} />
+                <span className="text-[10px] font-medium leading-none">
+                  {locale === "ar" ? "المزيد" : "More"}
+                </span>
+              </button>
+            </li>
+          </ul>
+        </nav>
+      )}
 
       {/* ========== FOOTER (sticky to bottom) ========== */}
       <footer
@@ -656,7 +816,7 @@ export default function Home() {
               {locale === "ar" ? "نموذج أولي" : "Prototype build"}
             </span>
             <span className="flex items-center gap-3">
-              <span>v1.0.0</span>
+              <span>v{APP_VERSION}</span>
               <span>·</span>
               <span>{locale === "ar" ? "آخر تحديث" : "Last refreshed"}: 2s</span>
               <span>·</span>
@@ -718,6 +878,141 @@ export default function Home() {
       {/* ========== GLOBAL CROSS-CORPUS SEARCH MODAL (PRD §18-347) ==========
           Policies + Steps + Requests — the default search surface. */}
       <GlobalSearchModal />
+
+      {/* ========== MOBILE "MORE" SHEET ==========
+          Account, help, display preferences and the demo consoles, i.e. what
+          the desktop header shows as pills. Radix provides the focus trap,
+          Escape handling and scroll lock; the sheet is phone-only. */}
+      <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
+        <SheetContent
+          side="bottom"
+          className="md:hidden rounded-t-[18px]"
+          style={{
+            background: "var(--surface-1)",
+            borderColor: "var(--border)",
+            maxHeight: "85dvh",
+            overflowY: "auto",
+            paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 20px)",
+          }}
+        >
+          <SheetHeader>
+            <SheetTitle style={{ color: "var(--text-hi)" }}>
+              {locale === "ar" ? "المزيد" : "More"}
+            </SheetTitle>
+            <SheetDescription style={{ color: "var(--text-lo)" }}>
+              {locale === "ar"
+                ? "حسابك ومساعدتك وتفضيلات العرض"
+                : "Account, help and display preferences"}
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="grid grid-cols-2 gap-2 px-4">
+            {[
+              {
+                id: "profile" as View,
+                label: locale === "ar" ? "ملفي" : "Profile",
+                Icon: UserCircle,
+              },
+              {
+                id: "help" as View,
+                label: locale === "ar" ? "مساعدة" : "Help",
+                Icon: HelpCircle,
+              },
+            ].map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setView(id);
+                  setMoreOpen(false);
+                }}
+                className="ast-focus inline-flex h-11 items-center gap-2 rounded-[10px] px-3 text-[13px] font-medium"
+                style={{
+                  background: "var(--surface-2)",
+                  border: "1px solid var(--border)",
+                  color: "var(--text-hi)",
+                }}
+              >
+                <Icon
+                  className="h-4 w-4"
+                  strokeWidth={1.75}
+                  style={{ color: "var(--brand-400)" }}
+                />
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 px-4">
+            <button
+              type="button"
+              onClick={() => setLocale(locale === "en" ? "ar" : "en")}
+              className="ast-focus inline-flex h-11 items-center gap-2 rounded-[10px] px-3 text-[13px] font-medium"
+              style={{
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                color: "var(--text-hi)",
+              }}
+            >
+              <Languages
+                className="h-4 w-4"
+                strokeWidth={1.75}
+                style={{ color: "var(--brand-400)" }}
+              />
+              {locale === "en" ? "العربية" : "English"}
+            </button>
+            <button
+              type="button"
+              onClick={toggleProjector}
+              aria-pressed={projectorMode}
+              className="ast-focus inline-flex h-11 items-center gap-2 rounded-[10px] px-3 text-[13px] font-medium"
+              style={{
+                background: projectorMode ? "var(--accent-500)" : "var(--surface-2)",
+                border: `1px solid ${projectorMode ? "var(--accent-500)" : "var(--border)"}`,
+                color: projectorMode ? "var(--surface-0)" : "var(--text-hi)",
+              }}
+            >
+              <Monitor className="h-4 w-4" strokeWidth={1.75} />
+              {locale === "ar" ? "العرض" : "Projector"}
+            </button>
+          </div>
+
+          <div className="px-4">
+            <p
+              className="mb-2 text-[10px] uppercase tracking-[0.16em]"
+              style={{ color: "var(--text-lo)" }}
+            >
+              {locale === "ar" ? "الوضع" : "Console"}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {ROLES.map((r) => {
+                const Icon = r.Icon;
+                const isActive = role === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      setRole(r.id);
+                      setMoreOpen(false);
+                    }}
+                    aria-pressed={isActive}
+                    className="ast-focus inline-flex h-10 items-center gap-2 rounded-[10px] px-3 text-[12px] font-medium"
+                    style={{
+                      background: isActive ? r.accent : "var(--surface-2)",
+                      border: `1px solid ${isActive ? r.accent : "var(--border)"}`,
+                      color: isActive ? "var(--surface-0)" : "var(--text-mid)",
+                    }}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{locale === "ar" ? r.labelAr : r.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
@@ -810,7 +1105,7 @@ function HeroParallax() {
         style={{ background: "var(--g-veil)" }}
         aria-hidden="true"
       />
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-center">
+      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 grid grid-cols-1 md:grid-cols-[1fr_240px] lg:grid-cols-[1fr_320px] gap-6 items-center">
         <motion.div
           style={enabled ? { x: textX, y: textY } : undefined}
           transition={{ type: "spring", stiffness: 120, damping: 18 }}
@@ -877,9 +1172,9 @@ function HeroParallax() {
         {/* The caption sits outside the parallax element: it used to be
             absolutely positioned inside it, so the scroll-linked rotation
             tilted the caption with the canvas and the ring ran under it. */}
-        <div className="hidden lg:flex lg:h-[272px] lg:flex-col">
+        <div className="hidden md:flex md:h-[200px] md:flex-col lg:h-[272px]">
           <motion.div
-            className="relative min-h-0 flex-1"
+            className="relative min-h-0 flex-1 overflow-hidden"
             style={enabled ? { x: astX, y: astY, rotate: astRotate } : undefined}
             transition={{ type: "spring", stiffness: 120, damping: 18 }}
           >
@@ -1061,7 +1356,11 @@ function CommandPalette({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.16 }}
       className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4"
-      style={{ background: "rgba(11,17,28,0.70)", backdropFilter: "blur(8px)" }}
+      style={{
+        background: "rgba(11,17,28,0.70)",
+        backdropFilter: "blur(8px)",
+        WebkitBackdropFilter: "blur(8px)",
+      }}
       onClick={onClose}
     >
       <motion.div

@@ -17,20 +17,39 @@ integration that does not exist.
 
 | Console | Role (server-enforced) | Purpose |
 |---|---|---|
-| Employee (Today / Journey / Ask / Requests / Me / Profile / Help) | `employee` | The journey workspace: timeline, next action, owner, deadlines, cited policy answers, requests, consent, personal-data transparency |
+| Employee (Today / Journey / Ask / Requests / My profile / Privacy / Help) | `employee` | The journey workspace: timeline, next action, owner, deadlines, cited policy answers, requests, consent, personal-data transparency |
 | HRBP | `hrbp` | Ranked early-warning queue with evidence, stall heatmap, escalation packets |
 | Manager | `manager` | Only steps the manager owns; the response type has no sentiment/score field by schema |
 | Service owner | `service_owner` | Queue inbox for HR/IT/Learning/Facilities/Mobility/Payroll/Immigration |
 | Judge | `judge` key | Scenario switcher, as-of clock, engine trace, degraded-mode simulator (L0–L4) |
-| Admin / Operations Centre | `admin` | Ingestion, quarantine, corpus, kill switches, replay, audit chain, health, readiness — plus the Operations Centre card: volumes, SLA breaches, pending acknowledgements, queue health, bottlenecks, workflow/policy registries, connector dead-letter |
+| Admin / Operations workspace | `admin` | Eleven sections: Overview, Journey management, Work queues, Service directory, Policy administration, Event Centre, Analytics, Governance, Integrations, Platform administration and Handover Centre. Each is described below. |
 
 Production note: with `ASTROLABE_ADMIN_TOKEN` / `ASTROLABE_JUDGE_KEY` unset
 on a production host, the admin and judge consoles are **closed**, not open.
 Set both keys (generated, held outside the repo) to operate them.
 
+### Operations workspace map
+
+The admin console is one workspace with a section rail (`src/lib/ops/sections.ts`),
+not one long page. Everything below is reachable without a developer.
+
+| Section | What it is for | Backing surface |
+|---|---|---|
+| Overview | Volumes, SLA breaches, pending acknowledgements, queue health, bottlenecks, escalation and execution state | `GET /api/v1/admin/ops`, `…/execution`, `…/platform` |
+| Journey management | Edit the live map, lint and simulate it, create a draft, four-eyes approve, publish or roll back | `src/lib/ops/workflows.ts`, `GET/POST /api/v1/admin/workflows*` |
+| Work queues | Open requests with SLA pressure, acknowledge/start/resolve, dead-lettered jobs (retry/discard), quarantined deliveries | `GET /api/v1/admin/ops`, `…/execution`, `…/events`, `POST /api/v1/requests/[id]/transition` |
+| Service directory | Versioned routing configuration: group owners, location queues, standing step owners, duty contact, HRBP rotation | `src/lib/requests/directory.ts`, `GET/POST /api/v1/admin/directory` |
+| Policy administration | Corpus inspection, effective-window status, pair coverage, draft/version, review, approval, publication, retirement, retrieval test | `src/lib/ops/policies.ts`, `GET/POST /api/v1/admin/policies*` |
+| Event Centre | One searchable stream over audit, journey, requests, escalations, execution and dead-letter; integrity per row; read-only replay preview | `src/lib/ops/event-centre.ts`, `GET/POST /api/v1/admin/event-centre` |
+| Analytics | Journey completion, SLA attainment, first-time completeness, reassignment, assistant grounding/abstention, dependency pressure, service workload, k≥5 suppression, explicit not-measured list | `src/lib/ops/analytics.ts`, `GET /api/v1/admin/analytics` |
+| Governance | Audit chain (with tamper drill), feature flags / kill switches, production-readiness checklist | `src/lib/privacy/audit.ts`, `GET /api/v1/admin/checklist` |
+| Integrations | Connector health, dry run / sync, execution queue and worker tick, circuit breakers, webhook contract | `src/lib/connectors/framework.ts`, `src/lib/execution/queue.ts` |
+| Platform administration | Ingestion report, quarantine table, corpus version, deterministic replay, health endpoints | pack data, `POST /api/v1/admin/replay`, `/api/healthz`, `/api/readyz` |
+| Handover Centre | Ownership roster, training path, documentation index, live readiness checks, acceptance checklist | browser-local sign-off + the live endpoints above |
+
 ### Daily operations routine
 
-1. Open **Admin → Emirates Operations Centre**: check SLA-breached requests
+1. Open **Operations workspace → Overview**: check SLA-breached requests
    and breached acknowledgement deadlines first (both render in alert tone).
 2. Open **HRBP queue**: work blocked/friction journeys by evidence, not by
    the person. Every queue entry names its signals and the human who owns
@@ -60,6 +79,17 @@ Set both keys (generated, held outside the repo) to operate them.
   implements the same `SyncConnector.fetchEvents()` contract — the webhook
   path, idempotent admission, dead-lettering and health reporting are
   unchanged.
+- **Execution queue** (`GET /api/v1/admin/execution`): slow/fallible work is
+  queued rather than run in the request. The snapshot shows queue depth,
+  dead-lettered jobs and per-target circuit-breaker state. Operator actions
+  (`POST`, same URL): `{"action":"enqueue_sync","connectorId":"hris-primary"}`
+  (add `"dryRun":true` to validate), `{"action":"run_due"}` to drain one
+  tick, `{"action":"retry","jobId":"JOB-…"}` after the upstream is fixed, and
+  `{"action":"discard","jobId":"JOB-…","reason":"…"}` to close a job with an
+  audited reason. Retrying resets that target's circuit; discarding never
+  deletes the history. With `ASTROLABE_ASYNC_WORKER=1` the server ticks every
+  five seconds; otherwise ticking is manual. Jobs survive a restart (the
+  durable journal), and a job interrupted mid-run is re-delivered.
 
 ### Kill switches and degraded modes
 
@@ -134,6 +164,55 @@ with reason. Four-eyes as for workflows.
 Endpoints: `GET/POST /api/v1/admin/policies`,
 `POST /api/v1/admin/policies/[id]` `{action: submit|approve|reject|publish|retire}`.
 
+The **Operations workspace → Policy administration** panel is the operator
+surface for the same registry: filter the corpus by status, language or
+document; read each chunk's effective window and translation sibling; version
+a seeded chunk into a draft; walk a registered draft through submit, approve,
+publish or retire; and press **Test retrieval** to see whether the real
+retrieval path returns that chunk for its own section/title query. A seeded
+pack chunk is read-only until it is versioned, so the shipped corpus can never
+be silently overwritten.
+
+## 3b. Mobility workbench guide (§5 — `src/lib/mobility/cases.ts`)
+
+HRBP console → **Mobility**. A case is the orchestration around a move; the
+journey map remains the source of step state.
+
+1. **New case**: pick the employee, new role, department, location and target
+   date. Eligibility checks are process facts only (manager/HRBP assigned,
+   target date valid, relocation documents when the location changes) — there
+   is no suitability or performance score, by design.
+2. **Documents** are metadata in this build (file name, status, verifier).
+   Attach the required ones; HR verifies them.
+3. **Submit** → **eligibility review** → **confirm eligibility**. A check can
+   only be waived with a reason, and the waiver records who did it.
+4. Close the **originating manager release** and **receiving manager
+   acceptance** tasks, then **HRBP coordination** and **learning
+   qualification**.
+5. **Approve** is four-eyes: the human who opened the case cannot approve it.
+   After approval, start the move, close the IT / payroll / facilities tasks,
+   and complete the case.
+6. **Reassign** a task with a reason; primary and backup must be different
+   known people. Every transition is in the case history and the platform
+   audit chain.
+
+Endpoints: `GET/POST /api/v1/mobility/cases`,
+`GET/POST /api/v1/mobility/cases/[id]` (action vocabulary in the route).
+
+Employees see the same case in **Today** (a compact next-action card) and
+**Requests** (the full panel: open a move, attach document metadata, submit
+or withdraw, and follow eligibility, task owners and approval decisions).
+A returned case can be answered there with a note and a revised target date;
+once the remaining prerequisites are met it resubmits itself for review.
+The employee surface offers no approval action by construction.
+
+Every transition also notifies the people it concerns through the governed
+notification policy: the employee on approval, return, rejection, start and
+completion; the next stage owner when a task advances the case; the new
+primary owner on reassignment. Quiet hours, leave, category preferences, the
+hourly cap and the kill switch all apply, and suppressed messages wait in the
+digest instead of disappearing.
+
 ## 4. Service-owner manual (§8D — `src/lib/requests/directory.ts`)
 
 Routing is a directory, not a guess. Resolution order:
@@ -149,10 +228,44 @@ Routing is a directory, not a guess. Resolution order:
   unacknowledged escalation re-routes to the named backup after 4 working
   hours on the owner's location calendar (`src/lib/escalations/store.ts`),
   with an audit entry saying so.
+- **Owner availability is configuration, not a note in someone's inbox.** The
+  directory carries an absence window per owner (from, to, reason). While a
+  window is open the primary's named backup covers the queue, and the
+  resolution records both humans: the path gains
+  `availability_cover:<primary>→<backup>(<reason>)`, the intake response gains
+  a `cover` block, and the Operations Overview lists the requests whose owner
+  is away. When nobody can cover, the primary still receives the work — an
+  absent owner is a slow owner, never an unroutable one. The shipped
+  directory records the Facilities supervisor on leave and the Payroll
+  specialist's planned leave, so the behaviour is visible without configuring
+  anything.
 - Employees see **who** owns each step and the expected-news date before
   anything is submitted; the confirm screen shows the exact payload.
 - Duplicate submissions collapse by payload hash / idempotency key and
   return the **same ticket**.
+
+### Administering the directory
+
+The directory is versioned configuration, not a source constant. In
+**Operations workspace → Service directory**:
+
+1. **Edit directory** builds a working copy. Change any slot's primary or
+   backup, add or remove a location queue, edit the duty contact or the HRBP
+   rotation, record an owner's **absence** (owner, from, to, reason — the
+   server refuses a window that ends before it starts or a reason that is
+   blank), then write a required reason and **Save as draft**. The server
+   refuses a version with an unknown person, a missing primary, a backup equal
+   to its primary, or no terminal duty contact.
+2. A draft is **submitted**, **approved by a different human** (four-eyes),
+   then **published**. Publishing hot-swaps routing in the running process and
+   supersedes the prior version; **Roll back** restores a prior version.
+3. Every version is immutable and keeps its history; every action is in the
+   platform audit chain. Routing reads the live version, so a change applies
+   without a restart.
+
+Endpoints: `GET/POST /api/v1/admin/directory`,
+`POST /api/v1/admin/directory/[id]`
+`{action: submit|approve|reject|publish|rollback}`.
 
 ## 5. Training walkthrough (30 minutes)
 
@@ -177,6 +290,8 @@ Routing is a directory, not a guess. Resolution order:
 - [ ] Admin and judge keys set on the target host; consoles closed when unset (verified)
 - [ ] `SESSION_SECRET` ≥32 chars on the target host; sign-in works (`scripts/ci-smoke.sh` green)
 - [ ] Operations Centre reviewed: breaches owned, dead-letter reconciled or empty
+- [ ] Staging slot (`astrolabe-staging`, 127.0.0.1:3101) deployed and smoke-tested before approving production
+- [ ] Execution queue reviewed: no unexplained dead-lettered jobs; open circuits explained and cleared
 - [ ] One workflow change taken through draft → simulate → approve (second human) → publish
 - [ ] One policy change taken through draft → approve → publish; one expired chunk confirmed uncitable
 - [ ] Consent withdrawal verified live (band recomputes, family named)
@@ -184,3 +299,7 @@ Routing is a directory, not a guess. Resolution order:
 - [ ] Audit chain verifies; tamper drill breaks it visibly
 - [ ] Backup of the SQLite file taken and restore rehearsed (see architecture doc)
 - [ ] Incident runbook owner named (§8 of the architecture doc)
+- [ ] One directory change taken through draft → approve (second human) → publish, and routing confirmed to use it
+- [ ] Event Centre searched by employee and category; a quarantined payload inspected; replay preview run (no side effects)
+- [ ] Analytics opened with a journey and department filter; suppressed cells read "<5", not a number
+- [ ] Handover Centre: every live check green or explained, and all nine acceptance items signed off by the client administrator

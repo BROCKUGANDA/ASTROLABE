@@ -14,15 +14,24 @@ import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { serviceRequests, type ReturnQuestion } from "@/lib/data/pack";
 import { persistRequest } from "@/lib/requests/ledger";
+import { guard } from "@/lib/privacy/guard";
+import { canAccessEmployee } from "@/lib/privacy/access";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const start = Date.now();
+  const auth = await guard(req, "requests.read");
+  if (!auth.ok) return auth.response;
   const { id } = await params;
   const request = serviceRequests.find((r) => r.id === id);
   if (!request) {
     return error("E_NOT_FOUND", `Service request ${id} not found`, 404);
+  }
+  const ownsRecord =
+    auth.session.role === "employee" && auth.session.sub === request.employeeId;
+  if (!ownsRecord && !canAccessEmployee(auth.session, request.employeeId)) {
+    return error("E_FORBIDDEN", "That request is outside this session's scope.", 403);
   }
   return success(
     { returnQuestion: request.returnQuestion ?? null },
@@ -36,6 +45,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const start = Date.now();
+  const auth = await guard(req, "requests.transition");
+  if (!auth.ok) return auth.response;
   const { id } = await params;
 
   let body: {
@@ -68,6 +79,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const request = serviceRequests.find((r) => r.id === id);
   if (!request) {
     return error("E_NOT_FOUND", `Service request ${id} not found`, 404);
+  }
+  if (!canAccessEmployee(auth.session, request.employeeId)) {
+    return error("E_FORBIDDEN", "That request is outside this session's scope.", 403);
   }
 
   const rq: ReturnQuestion = {

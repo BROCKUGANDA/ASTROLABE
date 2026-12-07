@@ -34,4 +34,14 @@ export async function register(): Promise<void> {
       error: err instanceof Error ? err.message : String(err),
     });
   }
+
+  // Asynchronous execution worker (§9). Opt-in: with the flag unset nothing
+  // runs in the background (tests and CI stay deterministic), and the admin
+  // console can still drive a tick on demand. The timer is unref'd, so it
+  // never keeps the process alive by itself.
+  if (process.env.ASTROLABE_ASYNC_WORKER === "1") {
+    const { startExecutionWorker } = await import("./lib/execution/queue");
+    startExecutionWorker();
+    logger.info("async execution worker started", { phase: "instrumentation.register" });
+  }
 }
