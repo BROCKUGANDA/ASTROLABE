@@ -28,11 +28,7 @@ import {
 } from "@/lib/data/pack";
 import { assess, nextBestSteps, packData } from "@/lib/engine/assess";
 import { engineNow } from "@/lib/engine/clock";
-import {
-  readAuditChain,
-  verifyChain,
-  type ChainVerification,
-} from "@/lib/privacy/audit";
+import { readAuditChain, verifyChain, type ChainVerification } from "@/lib/privacy/audit";
 import { admittedEvents, deadLetterEvents } from "@/lib/events/store";
 import { allRequestEvents } from "@/lib/requests/lifecycle";
 import { listJobs } from "@/lib/execution/queue";
@@ -239,13 +235,14 @@ function fromRequests(): EventCentreRow[] {
   return allRequestEvents().map((e) => {
     const request = meta.get(e.requestId);
     const opening = e.kind === "submitted";
-    const detail = opening && request
-      ? `by ${e.actorLabel} · owner group ${request.ownerGroup} · SLA ${request.slaHours}h${
-          request.reassignCount ? ` · reassigned ${request.reassignCount}×` : ""
-        }${request.returnCount ? ` · returned ${request.returnCount}×` : ""}`
-      : `by ${e.actorLabel}${e.fromStatus ? ` · from ${e.fromStatus.replace(/_/g, " ")}` : ""}${
-          e.note ? ` · ${e.note}` : ""
-        }`;
+    const detail =
+      opening && request
+        ? `by ${e.actorLabel} · owner group ${request.ownerGroup} · SLA ${request.slaHours}h${
+            request.reassignCount ? ` · reassigned ${request.reassignCount}×` : ""
+          }${request.returnCount ? ` · returned ${request.returnCount}×` : ""}`
+        : `by ${e.actorLabel}${e.fromStatus ? ` · from ${e.fromStatus.replace(/_/g, " ")}` : ""}${
+            e.note ? ` · ${e.note}` : ""
+          }`;
     return {
       id: `RLE-${e.id}`,
       category: requestCategory(e.kind),
@@ -324,7 +321,11 @@ function safeJson(raw: string): unknown {
 
 function matches(row: EventCentreRow, query: EventCentreQuery): boolean {
   if (query.category && query.category !== "all" && row.category !== query.category) return false;
-  if (query.employeeId && row.subject !== query.employeeId && row.correlationId !== query.employeeId) {
+  if (
+    query.employeeId &&
+    row.subject !== query.employeeId &&
+    row.correlationId !== query.employeeId
+  ) {
     return false;
   }
   if (query.from && row.at < query.from) return false;
@@ -410,18 +411,13 @@ function sideOf(
  * Both sides run on the SAME clock, so the diff isolates the folded events
  * rather than mixing in the passage of time. Writes nothing.
  */
-export function replayEmployeeJourney(
-  employeeId: string,
-  asOfInput?: string,
-): ReplayDiff | null {
+export function replayEmployeeJourney(employeeId: string, asOfInput?: string): ReplayDiff | null {
   const employee = PACK_EMPLOYEES.find((e) => e.id === employeeId);
   if (!employee) return null;
 
   const connector = admittedEvents().filter((e) => e.employeeId === employeeId);
   const fallback = engineNow();
-  const latest = connector
-    .map((e) => e.occurredAt)
-    .sort((a, b) => b.localeCompare(a))[0];
+  const latest = connector.map((e) => e.occurredAt).sort((a, b) => b.localeCompare(a))[0];
   const asOf = asOfInput ? new Date(asOfInput) : latest ? new Date(latest) : fallback;
 
   const data = packData();

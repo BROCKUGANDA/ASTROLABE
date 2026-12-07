@@ -67,14 +67,14 @@ describe("versioned owner directory", () => {
   });
 
   test("a draft needs a note and a valid directory", () => {
-    expect(() =>
-      createDirectoryDraft({ authorId: "A", note: "", directory: rotated() }),
-    ).toThrow(/note_required/);
+    expect(() => createDirectoryDraft({ authorId: "A", note: "", directory: rotated() })).toThrow(
+      /note_required/,
+    );
     const invalid = cloneDirectory(DEFAULT_DIRECTORY);
     invalid.groupOwners.IT.backup = invalid.groupOwners.IT.primary;
-    expect(() =>
-      createDirectoryDraft({ authorId: "A", note: "bad", directory: invalid }),
-    ).toThrow(/directory_invalid/);
+    expect(() => createDirectoryDraft({ authorId: "A", note: "bad", directory: invalid })).toThrow(
+      /directory_invalid/,
+    );
   });
 
   test("rejection is terminal and keeps history", () => {

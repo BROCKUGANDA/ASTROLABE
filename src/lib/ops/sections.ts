@@ -34,11 +34,21 @@ export const OPS_SECTION_META: OpsSectionMeta[] = [
   { id: "journeys", label: "Journey management", labelAr: "إدارة الرحلة", group: "operate" },
   { id: "queues", label: "Work queues", labelAr: "قوائم العمل", group: "operate" },
   { id: "directory", label: "Service directory", labelAr: "دليل الخدمات", group: "operate" },
-  { id: "policies", label: "Policy administration", labelAr: "إدارة السياسات", group: "administer" },
+  {
+    id: "policies",
+    label: "Policy administration",
+    labelAr: "إدارة السياسات",
+    group: "administer",
+  },
   { id: "events", label: "Event Centre", labelAr: "مركز الأحداث", group: "assure" },
   { id: "analytics", label: "Analytics", labelAr: "التحليلات", group: "assure" },
   { id: "governance", label: "Governance", labelAr: "الحوكمة", group: "assure" },
   { id: "integrations", label: "Integrations", labelAr: "التكامل", group: "operate" },
-  { id: "platform", label: "Platform administration", labelAr: "إدارة المنصة", group: "administer" },
+  {
+    id: "platform",
+    label: "Platform administration",
+    labelAr: "إدارة المنصة",
+    group: "administer",
+  },
   { id: "handover", label: "Handover Centre", labelAr: "مركز التسليم", group: "assure" },
 ];

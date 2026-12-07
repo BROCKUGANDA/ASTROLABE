@@ -3021,9 +3021,7 @@ export function AdminScreen() {
             color: "var(--text-hi)",
           }}
         >
-          <DialogTitle className="sr-only">
-            {ar ? "خطة التجربة" : "Pilot plan"}
-          </DialogTitle>
+          <DialogTitle className="sr-only">{ar ? "خطة التجربة" : "Pilot plan"}</DialogTitle>
           <PilotPlanPage />
         </DialogContent>
       </Dialog>

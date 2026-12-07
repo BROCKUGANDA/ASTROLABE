@@ -639,13 +639,7 @@ export function allHrbpIds(): string[] {
    ============================================================ */
 
 export type DirectoryVersionStatus =
-  | "draft"
-  | "in_review"
-  | "approved"
-  | "published"
-  | "superseded"
-  | "rejected"
-  | "rolled_back";
+  "draft" | "in_review" | "approved" | "published" | "superseded" | "rejected" | "rolled_back";
 
 export interface DirectoryHistoryEntry {
   at: string;
@@ -792,7 +786,8 @@ export function validateDirectory(d: OwnerDirectory): string[] {
       }
     }
   }
-  if (Object.keys(d.groupOwners).length === 0) problems.push("at least one owner group is required.");
+  if (Object.keys(d.groupOwners).length === 0)
+    problems.push("at least one owner group is required.");
   return problems;
 }
 
@@ -802,7 +797,10 @@ function versionTriple(v: string): [number, number, number] | null {
 }
 
 function nextVersionString(): string {
-  const candidates = [activeDirectoryRef.version, ...[...directoryVersions.values()].map((v) => v.version)]
+  const candidates = [
+    activeDirectoryRef.version,
+    ...[...directoryVersions.values()].map((v) => v.version),
+  ]
     .map(versionTriple)
     .filter((t): t is [number, number, number] => t !== null)
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
@@ -886,7 +884,8 @@ export function approveDirectoryVersion(
   nowIso?: string,
 ): DirectoryVersion {
   const v = requireDirectoryVersion(id);
-  if (v.status !== "in_review") throw new Error(`directory_not_in_review: cannot approve from ${v.status}`);
+  if (v.status !== "in_review")
+    throw new Error(`directory_not_in_review: cannot approve from ${v.status}`);
   requireDirectoryFourEyes(v, approverId, "approval");
   const at = nowIso ?? new Date().toISOString();
   v.status = "approved";
@@ -902,7 +901,8 @@ export function rejectDirectoryVersion(
   nowIso?: string,
 ): DirectoryVersion {
   const v = requireDirectoryVersion(id);
-  if (v.status !== "in_review") throw new Error(`directory_not_in_review: cannot reject from ${v.status}`);
+  if (v.status !== "in_review")
+    throw new Error(`directory_not_in_review: cannot reject from ${v.status}`);
   requireDirectoryFourEyes(v, approverId, "rejection");
   if (!reason?.trim()) throw new Error("directory_reject_reason_required: give a reason");
   const at = nowIso ?? new Date().toISOString();
@@ -918,7 +918,8 @@ export function publishDirectoryVersion(
   nowIso?: string,
 ): DirectoryVersion {
   const v = requireDirectoryVersion(id);
-  if (v.status !== "approved") throw new Error(`directory_not_approved: cannot publish from ${v.status}`);
+  if (v.status !== "approved")
+    throw new Error(`directory_not_approved: cannot publish from ${v.status}`);
   requireDirectoryFourEyes(v, publisherId, "publishing");
   const problems = validateDirectory(v.directory);
   if (problems.length > 0) throw new Error(`directory_invalid: ${problems.join(" ")}`);

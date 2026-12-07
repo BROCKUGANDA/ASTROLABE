@@ -27,15 +27,7 @@ interface ApiEnvelope<T> {
   error: { code: string; message: string; hint?: string } | null;
 }
 
-const OWNER_GROUPS = [
-  "IT",
-  "HR",
-  "Learning",
-  "Facilities",
-  "Mobility",
-  "Payroll",
-  "Immigration",
-];
+const OWNER_GROUPS = ["IT", "HR", "Learning", "Facilities", "Mobility", "Payroll", "Immigration"];
 
 function pct(value: number | null): string {
   return value === null ? "—" : `${value}%`;
@@ -100,7 +92,10 @@ function SectionCard({
       className="rounded-[14px] p-4"
       style={{ background: "var(--surface-1)", border: "1px solid var(--border)" }}
     >
-      <h2 className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: "var(--text-hi)" }}>
+      <h2
+        className="flex items-center gap-2 text-[13px] font-semibold"
+        style={{ color: "var(--text-hi)" }}
+      >
         <Icon className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
         {ar ? titleAr : title}
       </h2>
@@ -158,7 +153,11 @@ export function AnalyticsPanel() {
             className="flex items-center gap-2 text-[22px] font-semibold tracking-tight"
             style={{ color: "var(--text-hi)" }}
           >
-            <BarChart3 className="h-5 w-5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+            <BarChart3
+              className="h-5 w-5"
+              strokeWidth={1.75}
+              style={{ color: "var(--brand-400)" }}
+            />
             {ar ? "التحليلات التشغيلية" : "Operational analytics"}
           </h1>
           <p className="mt-1 max-w-[70ch] text-[12px]" style={{ color: "var(--text-mid)" }}>
@@ -173,7 +172,10 @@ export function AnalyticsPanel() {
           className="ast-focus inline-flex h-9 items-center gap-2 rounded-full px-3 text-[12px] font-medium"
           style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} strokeWidth={1.75} />
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+            strokeWidth={1.75}
+          />
           {ar ? "تحديث" : "Refresh"}
         </button>
       </header>
@@ -182,7 +184,10 @@ export function AnalyticsPanel() {
         className="flex flex-wrap items-end gap-2 rounded-[12px] p-3"
         style={{ background: "var(--surface-1)", border: "1px solid var(--border)" }}
       >
-        <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+        <label
+          className="flex flex-col gap-1 text-[10px] uppercase tracking-wide"
+          style={{ color: "var(--text-lo)" }}
+        >
           {ar ? "حتى تاريخ" : "As of"}
           <input
             type="date"
@@ -192,7 +197,10 @@ export function AnalyticsPanel() {
             style={{ ...selectStyle, colorScheme: "dark" }}
           />
         </label>
-        <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+        <label
+          className="flex flex-col gap-1 text-[10px] uppercase tracking-wide"
+          style={{ color: "var(--text-lo)" }}
+        >
           {ar ? "نوع الرحلة" : "Journey"}
           <select
             value={journeyType}
@@ -205,7 +213,10 @@ export function AnalyticsPanel() {
             <option value="mobility">{ar ? "الانتقال" : "Mobility"}</option>
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+        <label
+          className="flex flex-col gap-1 text-[10px] uppercase tracking-wide"
+          style={{ color: "var(--text-lo)" }}
+        >
           {ar ? "الإدارة" : "Department"}
           <select
             value={ownerGroup}
@@ -329,7 +340,11 @@ export function AnalyticsPanel() {
               ar={ar}
               label="Mean grounding"
               labelAr="متوسط التأصيل"
-              value={data.assistant.meanGrounding === null ? "—" : data.assistant.meanGrounding.toFixed(2)}
+              value={
+                data.assistant.meanGrounding === null
+                  ? "—"
+                  : data.assistant.meanGrounding.toFixed(2)
+              }
               caption={`${data.assistant.answered} cited answers`}
               captionAr={`${data.assistant.answered} إجابة مستشهدة`}
             />
@@ -377,9 +392,7 @@ export function AnalyticsPanel() {
               value={String(data.requests.unacknowledged)}
               caption="submitted, still unowned"
               captionAr="مُرسلة ولم يستلمها أحد"
-              tone={
-                data.requests.unacknowledged > 0 ? "var(--status-friction)" : undefined
-              }
+              tone={data.requests.unacknowledged > 0 ? "var(--status-friction)" : undefined}
             />
           </div>
 
@@ -394,20 +407,32 @@ export function AnalyticsPanel() {
                   <table className="w-full text-[11px]">
                     <thead>
                       <tr style={{ color: "var(--text-lo)" }} className="text-start">
-                        <th className="pb-1.5 text-start font-medium">{ar ? "المجموعة" : "Owner group"}</th>
+                        <th className="pb-1.5 text-start font-medium">
+                          {ar ? "المجموعة" : "Owner group"}
+                        </th>
                         <th className="pb-1.5 text-end font-medium">{ar ? "مفتوحة" : "Open"}</th>
-                        <th className="pb-1.5 text-end font-medium">{ar ? "مخترقة" : "Breached"}</th>
-                        <th className="pb-1.5 text-end font-medium">{ar ? "الوسيط (س)" : "Median h"}</th>
+                        <th className="pb-1.5 text-end font-medium">
+                          {ar ? "مخترقة" : "Breached"}
+                        </th>
+                        <th className="pb-1.5 text-end font-medium">
+                          {ar ? "الوسيط (س)" : "Median h"}
+                        </th>
                         <th className="pb-1.5 text-end font-medium">{ar ? "موظفون" : "People"}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {data.dependencies.map((d) => (
-                        <tr key={d.ownerGroup} style={{ borderTop: "1px solid var(--border-soft)" }}>
+                        <tr
+                          key={d.ownerGroup}
+                          style={{ borderTop: "1px solid var(--border-soft)" }}
+                        >
                           <td className="py-1.5" style={{ color: "var(--text-hi)" }}>
                             {d.ownerGroup}
                           </td>
-                          <td className="py-1.5 text-end tabular" style={{ color: "var(--text-mid)" }}>
+                          <td
+                            className="py-1.5 text-end tabular"
+                            style={{ color: "var(--text-mid)" }}
+                          >
                             {d.openSteps}
                           </td>
                           <td
@@ -419,10 +444,16 @@ export function AnalyticsPanel() {
                           >
                             {d.breachedSteps}
                           </td>
-                          <td className="py-1.5 text-end tabular" style={{ color: "var(--text-mid)" }}>
+                          <td
+                            className="py-1.5 text-end tabular"
+                            style={{ color: "var(--text-mid)" }}
+                          >
                             {d.medianWorkingHoursOpen ?? "—"}
                           </td>
-                          <td className="py-1.5 text-end tabular" style={{ color: "var(--text-mid)" }}>
+                          <td
+                            className="py-1.5 text-end tabular"
+                            style={{ color: "var(--text-mid)" }}
+                          >
                             {d.suppressed ? (
                               <span title={ar ? "أقل من 5 أشخاص" : "fewer than 5 people"}>
                                 &lt;5
@@ -454,30 +485,44 @@ export function AnalyticsPanel() {
                       {s.primary ?? "—"} / {s.backup ?? "—"}
                     </span>
                     <span className="flex gap-2 tabular" style={{ color: "var(--text-mid)" }}>
-                      <span>{s.open} {ar ? "مفتوح" : "open"}</span>
+                      <span>
+                        {s.open} {ar ? "مفتوح" : "open"}
+                      </span>
                       <span style={{ color: s.breached ? "var(--status-friction)" : undefined }}>
                         {s.breached} {ar ? "مخترق" : "breached"}
                       </span>
-                      <span>{s.pendingAcknowledgement} {ar ? "غير مُستلَم" : "unacked"}</span>
+                      <span>
+                        {s.pendingAcknowledgement} {ar ? "غير مُستلَم" : "unacked"}
+                      </span>
                     </span>
                   </div>
                 ))}
               </div>
             </SectionCard>
 
-            <SectionCard ar={ar} title="Assistant by intent" titleAr="المساعد حسب النية" Icon={MessageSquareQuote}>
+            <SectionCard
+              ar={ar}
+              title="Assistant by intent"
+              titleAr="المساعد حسب النية"
+              Icon={MessageSquareQuote}
+            >
               <div className="space-y-1.5">
                 {data.assistant.byIntent.map((row) => {
                   const share = row.count === 0 ? 0 : Math.round((row.abstained / row.count) * 100);
                   return (
                     <div key={row.intent} className="text-[11px]">
                       <div className="flex items-center justify-between gap-2">
-                        <span style={{ color: "var(--text-hi)" }}>{row.intent.replace(/_/g, " ")}</span>
+                        <span style={{ color: "var(--text-hi)" }}>
+                          {row.intent.replace(/_/g, " ")}
+                        </span>
                         <span className="tabular" style={{ color: "var(--text-lo)" }}>
                           {row.count} · {row.abstained} {ar ? "امتناع" : "abstained"}
                         </span>
                       </div>
-                      <div className="mt-0.5 h-1 overflow-hidden rounded-full" style={{ background: "var(--surface-2)" }}>
+                      <div
+                        className="mt-0.5 h-1 overflow-hidden rounded-full"
+                        style={{ background: "var(--surface-2)" }}
+                      >
                         <div
                           className="h-full rounded-full"
                           style={{ width: `${share}%`, background: "var(--status-watch)" }}
@@ -494,7 +539,12 @@ export function AnalyticsPanel() {
               </div>
             </SectionCard>
 
-            <SectionCard ar={ar} title="Completion by journey" titleAr="الاكتمال حسب الرحلة" Icon={Gauge}>
+            <SectionCard
+              ar={ar}
+              title="Completion by journey"
+              titleAr="الاكتمال حسب الرحلة"
+              Icon={Gauge}
+            >
               <div className="space-y-2">
                 {data.journey.byJourneyType.map((j) => (
                   <div key={j.journeyType} className="text-[11px]">
@@ -504,7 +554,10 @@ export function AnalyticsPanel() {
                         {pct(j.completionRate)} · {j.employees} {ar ? "موظف" : "people"}
                       </span>
                     </div>
-                    <div className="mt-0.5 h-1.5 overflow-hidden rounded-full" style={{ background: "var(--surface-2)" }}>
+                    <div
+                      className="mt-0.5 h-1.5 overflow-hidden rounded-full"
+                      style={{ background: "var(--surface-2)" }}
+                    >
                       <div
                         className="h-full rounded-full"
                         style={{
@@ -516,8 +569,13 @@ export function AnalyticsPanel() {
                   </div>
                 ))}
               </div>
-              <div className="mt-3 flex flex-wrap gap-2 text-[11px]" style={{ color: "var(--text-mid)" }}>
-                <span>{data.journey.openSteps} {ar ? "خطوة مفتوحة" : "open steps"}</span>
+              <div
+                className="mt-3 flex flex-wrap gap-2 text-[11px]"
+                style={{ color: "var(--text-mid)" }}
+              >
+                <span>
+                  {data.journey.openSteps} {ar ? "خطوة مفتوحة" : "open steps"}
+                </span>
                 <span style={{ color: "var(--status-friction)" }}>
                   {data.journey.breachedSteps} {ar ? "مخترقة" : "breached"}
                 </span>
@@ -532,8 +590,15 @@ export function AnalyticsPanel() {
             className="rounded-[14px] p-4"
             style={{ background: "var(--surface-1)", border: "1px solid var(--border)" }}
           >
-            <h2 className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: "var(--text-hi)" }}>
-              <Clock className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: "var(--status-watch)" }} />
+            <h2
+              className="flex items-center gap-2 text-[13px] font-semibold"
+              style={{ color: "var(--text-hi)" }}
+            >
+              <Clock
+                className="h-3.5 w-3.5"
+                strokeWidth={1.75}
+                style={{ color: "var(--status-watch)" }}
+              />
               {ar ? "غير مقيس، والسبب" : "Not measured, and why"}
             </h2>
             <ul className="mt-2 space-y-1.5">

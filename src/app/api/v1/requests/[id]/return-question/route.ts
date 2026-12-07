@@ -28,8 +28,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!request) {
     return error("E_NOT_FOUND", `Service request ${id} not found`, 404);
   }
-  const ownsRecord =
-    auth.session.role === "employee" && auth.session.sub === request.employeeId;
+  const ownsRecord = auth.session.role === "employee" && auth.session.sub === request.employeeId;
   if (!ownsRecord && !canAccessEmployee(auth.session, request.employeeId)) {
     return error("E_FORBIDDEN", "That request is outside this session's scope.", 403);
   }

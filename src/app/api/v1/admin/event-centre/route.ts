@@ -24,7 +24,10 @@ import {
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-function parseDate(value: string | null, field: string): { ok: true; value?: string } | { ok: false; message: string } {
+function parseDate(
+  value: string | null,
+  field: string,
+): { ok: true; value?: string } | { ok: false; message: string } {
   if (!value) return { ok: true };
   if (Number.isNaN(new Date(value).getTime())) {
     return { ok: false, message: `\`${field}\` must be a valid ISO 8601 date` };
@@ -102,7 +105,7 @@ export async function POST(req: NextRequest) {
     return error("E_BAD_BODY", "Request body must be valid JSON", 400);
   }
   if (body.action !== "replay") {
-    return error("E_VALIDATION", "`action` must be \"replay\"", 422, {
+    return error("E_VALIDATION", '`action` must be "replay"', 422, {
       hint: "Replay is a read-only preview; it never mutates the event log.",
     });
   }

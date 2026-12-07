@@ -34,7 +34,9 @@ describe("write-endpoint rate limits", () => {
     // An invalid type never mutates state, but the limiter runs before the
     // type check, so it still proves the budget is consumed.
     for (let i = 0; i < RATE_LIMITS.requests.limit + 1; i++) {
-      const res = await POST(post("/api/v1/requests", { employeeId: "E-1042", type: "nope" }, cookie));
+      const res = await POST(
+        post("/api/v1/requests", { employeeId: "E-1042", type: "nope" }, cookie),
+      );
       last = res.status;
       if (i < RATE_LIMITS.requests.limit) expect(res.status).toBe(422);
     }

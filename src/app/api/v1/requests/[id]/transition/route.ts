@@ -186,9 +186,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       actorId: auth.session.sub,
       actorLabel: auth.session.name ?? auth.session.sub,
       note:
-        to === "returned" && request.returnQuestion
-          ? request.returnQuestion.question
-          : undefined,
+        to === "returned" && request.returnQuestion ? request.returnQuestion.question : undefined,
     });
   }
 

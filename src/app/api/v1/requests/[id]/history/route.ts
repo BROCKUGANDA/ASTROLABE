@@ -15,11 +15,7 @@ import { success, error } from "@/lib/api/envelope";
 import { guard } from "@/lib/privacy/guard";
 import { isAllowed } from "@/lib/privacy/access";
 import { serviceRequests } from "@/lib/data/pack";
-import {
-  requestTimeline,
-  acknowledgeLatency,
-  resolveLatency,
-} from "@/lib/requests/lifecycle";
+import { requestTimeline, acknowledgeLatency, resolveLatency } from "@/lib/requests/lifecycle";
 
 export const dynamic = "force-dynamic";
 

@@ -39,11 +39,8 @@ describe("employee-facing route authority", () => {
     const policyDoc = await import("../../src/app/api/v1/policies/[slug]/route");
 
     expect(
-      (
-        await ask.POST(
-          post("/api/v1/ask", { question: "Where is my kit?", employeeId: "E-1042" }),
-        )
-      ).status,
+      (await ask.POST(post("/api/v1/ask", { question: "Where is my kit?", employeeId: "E-1042" })))
+        .status,
     ).toBe(401);
     expect((await list.GET(get("/api/v1/employees"))).status).toBe(401);
     expect((await notifications.GET(get("/api/v1/notifications?employeeId=E-1042"))).status).toBe(
@@ -112,11 +109,18 @@ describe("employee-facing route authority", () => {
 
   test("the employee list is filtered to the session's scope", async () => {
     const list = await import("../../src/app/api/v1/employees/route");
-    const employeeRes = await list.GET(get("/api/v1/employees", await cookieFor(employeeSession())));
+    const employeeRes = await list.GET(
+      get("/api/v1/employees", await cookieFor(employeeSession())),
+    );
     const employeeBody = (await employeeRes.json()) as { data: { items: { id: string }[] } };
     expect(employeeBody.data.items.map((i) => i.id)).toEqual(["E-1042"]);
 
-    const admin = newSession({ sub: "admin-console", role: "admin", name: "Admin", scope: employees.map((e) => e.id) });
+    const admin = newSession({
+      sub: "admin-console",
+      role: "admin",
+      name: "Admin",
+      scope: employees.map((e) => e.id),
+    });
     const adminRes = await list.GET(get("/api/v1/employees", await cookieFor(admin)));
     const adminBody = (await adminRes.json()) as { data: { items: { id: string }[] } };
     expect(adminBody.data.items.length).toBe(employees.length);
@@ -124,16 +128,18 @@ describe("employee-facing route authority", () => {
 
   test("scenarios are judge-mode content, not employee content", async () => {
     const scenarios = await import("../../src/app/api/v1/scenarios/route");
-    expect((await scenarios.GET(get("/api/v1/scenarios", await cookieFor(employeeSession())))).status).toBe(
-      403,
-    );
+    expect(
+      (await scenarios.GET(get("/api/v1/scenarios", await cookieFor(employeeSession())))).status,
+    ).toBe(403);
     const judge = newSession({
       sub: "judge-mode",
       role: "judge",
       name: "Judge",
       scope: employees.map((e) => e.id),
     });
-    expect((await scenarios.GET(get("/api/v1/scenarios", await cookieFor(judge)))).status).toBe(200);
+    expect((await scenarios.GET(get("/api/v1/scenarios", await cookieFor(judge)))).status).toBe(
+      200,
+    );
   });
 
   test("notification actions are ownership-scoped", async () => {
@@ -187,9 +193,9 @@ describe("employee-facing route authority", () => {
     const assessment = await import("../../src/app/api/v1/journey/[id]/assessment/route");
     const params = (id: string) => ({ params: Promise.resolve({ id }) });
 
-    expect((await assessment.GET(get("/api/v1/journey/E-1042/assessment"), params("E-1042"))).status).toBe(
-      401,
-    );
+    expect(
+      (await assessment.GET(get("/api/v1/journey/E-1042/assessment"), params("E-1042"))).status,
+    ).toBe(401);
     // Employees read their own journey through /journey/me, not the full trace.
     expect(
       (
@@ -227,11 +233,20 @@ describe("employee-facing route authority", () => {
   test("the return-question route requires a session", async () => {
     const returnQuestion = await import("../../src/app/api/v1/requests/[id]/return-question/route");
     const id = "SR-2024-091";
-    expect((await returnQuestion.GET(get(`/api/v1/requests/${id}/return-question`), { params: Promise.resolve({ id }) })).status).toBe(401);
+    expect(
+      (
+        await returnQuestion.GET(get(`/api/v1/requests/${id}/return-question`), {
+          params: Promise.resolve({ id }),
+        })
+      ).status,
+    ).toBe(401);
     expect(
       (
         await returnQuestion.POST(
-          post(`/api/v1/requests/${id}/return-question`, { question: "Which floor?", returnedBy: "O-IT-1" }),
+          post(`/api/v1/requests/${id}/return-question`, {
+            question: "Which floor?",
+            returnedBy: "O-IT-1",
+          }),
           { params: Promise.resolve({ id }) },
         )
       ).status,

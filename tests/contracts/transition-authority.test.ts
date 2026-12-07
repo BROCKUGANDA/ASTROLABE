@@ -39,10 +39,9 @@ describe("request transition authority", () => {
       name: "Maria Santos",
       scope: ["E-1042"],
     });
-    const res = await route.POST(
-      transitionRequest(other!.id, "closed", await cookieFor(session)),
-      { params: Promise.resolve({ id: other!.id }) },
-    );
+    const res = await route.POST(transitionRequest(other!.id, "closed", await cookieFor(session)), {
+      params: Promise.resolve({ id: other!.id }),
+    });
     expect(res.status).toBe(403);
   });
 
@@ -55,10 +54,9 @@ describe("request transition authority", () => {
       name: "Maria Santos",
       scope: ["E-1042"],
     });
-    const res = await route.POST(
-      transitionRequest(own!.id, "closed", await cookieFor(session)),
-      { params: Promise.resolve({ id: own!.id }) },
-    );
+    const res = await route.POST(transitionRequest(own!.id, "closed", await cookieFor(session)), {
+      params: Promise.resolve({ id: own!.id }),
+    });
     expect([401, 403]).not.toContain(res.status);
   });
 
@@ -70,10 +68,9 @@ describe("request transition authority", () => {
       name: "Ahmed Al-Rashid",
       scope: ["IT"],
     });
-    const res = await route.POST(
-      transitionRequest(target.id, "closed", await cookieFor(session)),
-      { params: Promise.resolve({ id: target.id }) },
-    );
+    const res = await route.POST(transitionRequest(target.id, "closed", await cookieFor(session)), {
+      params: Promise.resolve({ id: target.id }),
+    });
     expect([401, 403]).not.toContain(res.status);
   });
 });

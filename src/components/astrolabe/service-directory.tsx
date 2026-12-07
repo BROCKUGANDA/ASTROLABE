@@ -198,7 +198,11 @@ function SlotEditor({
         disabled={!editing}
         onChange={(id) => onChange({ primary: id })}
       />
-      <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={1.75} style={{ color: "var(--text-lo)" }} />
+      <ArrowRight
+        className="h-3 w-3 shrink-0"
+        strokeWidth={1.75}
+        style={{ color: "var(--text-lo)" }}
+      />
       <PersonSelect
         label={`${label} backup`}
         value={slot.backup}
@@ -272,7 +276,8 @@ export function ServiceDirectoryPanel() {
         if (kind === "group") next.groupOwners[key] = { ...next.groupOwners[key], ...patch };
         if (kind === "queue") next.locationQueues[key] = { ...next.locationQueues[key], ...patch };
         if (kind === "step") next.stepOwners[key] = { ...next.stepOwners[key], ...patch };
-        if (kind === "duty" && next.dutyContact) next.dutyContact = { ...next.dutyContact, ...patch };
+        if (kind === "duty" && next.dutyContact)
+          next.dutyContact = { ...next.dutyContact, ...patch };
         return next;
       });
     },
@@ -372,7 +377,8 @@ export function ServiceDirectoryPanel() {
         body: JSON.stringify({ directory: draft, note }),
       });
       const body = (await res.json()) as ApiEnvelope<DirectoryVersion>;
-      if (!res.ok || !body.ok) throw new Error(body.error?.message ?? `Request failed (${res.status})`);
+      if (!res.ok || !body.ok)
+        throw new Error(body.error?.message ?? `Request failed (${res.status})`);
       setDraft(null);
       setNote("");
       await load();
@@ -395,7 +401,8 @@ export function ServiceDirectoryPanel() {
           body: JSON.stringify({ action, reason }),
         });
         const body = (await res.json()) as ApiEnvelope<DirectoryVersion>;
-        if (!res.ok || !body.ok) throw new Error(body.error?.message ?? `Request failed (${res.status})`);
+        if (!res.ok || !body.ok)
+          throw new Error(body.error?.message ?? `Request failed (${res.status})`);
         await load();
       } catch (err) {
         setActionError(err instanceof Error ? err.message : String(err));
@@ -474,21 +481,35 @@ export function ServiceDirectoryPanel() {
             className="ast-focus inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium"
             style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} strokeWidth={1.75} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+              strokeWidth={1.75}
+            />
           </button>
         </div>
       </header>
 
       {editing && (
         <div className="rounded-[12px] p-3 space-y-2" style={card}>
-          <label className="block text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+          <label
+            className="block text-[10px] uppercase tracking-wide"
+            style={{ color: "var(--text-lo)" }}
+          >
             {ar ? "سبب التغيير (مطلوب)" : "Reason for the change (required)"}
             <input
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder={ar ? "مثال: نقل قائمة تقنية المعلومات في أبوظبي إلى مالك جديد" : "e.g. move the AUH IT counter to a new owner"}
+              placeholder={
+                ar
+                  ? "مثال: نقل قائمة تقنية المعلومات في أبوظبي إلى مالك جديد"
+                  : "e.g. move the AUH IT counter to a new owner"
+              }
               className="ast-focus mt-1 h-9 w-full rounded-full px-3 text-[12px] normal-case tracking-normal"
-              style={{ background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-hi)" }}
+              style={{
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                color: "var(--text-hi)",
+              }}
             />
           </label>
           {problems.length > 0 && (
@@ -510,9 +531,17 @@ export function ServiceDirectoryPanel() {
         <div
           role="alert"
           className="flex items-start gap-2 rounded-[10px] p-3 text-[11px]"
-          style={{ background: "var(--surface-1)", border: "1px solid var(--status-friction)", color: "var(--text-mid)" }}
+          style={{
+            background: "var(--surface-1)",
+            border: "1px solid var(--status-friction)",
+            color: "var(--text-mid)",
+          }}
         >
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} style={{ color: "var(--status-friction)" }} />
+          <AlertTriangle
+            className="mt-0.5 h-3.5 w-3.5 shrink-0"
+            strokeWidth={1.75}
+            style={{ color: "var(--status-friction)" }}
+          />
           {actionError}
         </div>
       )}
@@ -520,16 +549,32 @@ export function ServiceDirectoryPanel() {
       {loading && (
         <div role="status" aria-label={ar ? "جارٍ التحميل" : "Loading"} className="space-y-2">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="h-20 animate-pulse rounded-[12px]" style={{ background: "var(--surface-1)" }} />
+            <div
+              key={i}
+              className="h-20 animate-pulse rounded-[12px]"
+              style={{ background: "var(--surface-1)" }}
+            />
           ))}
         </div>
       )}
 
       {!loading && error && (
-        <div className="flex items-center gap-2 rounded-[10px] p-3 text-[12px]" style={{ background: "var(--surface-1)", border: "1px solid var(--status-friction)" }}>
-          <AlertTriangle className="h-4 w-4" strokeWidth={1.75} style={{ color: "var(--status-friction)" }} />
+        <div
+          className="flex items-center gap-2 rounded-[10px] p-3 text-[12px]"
+          style={{ background: "var(--surface-1)", border: "1px solid var(--status-friction)" }}
+        >
+          <AlertTriangle
+            className="h-4 w-4"
+            strokeWidth={1.75}
+            style={{ color: "var(--status-friction)" }}
+          />
           <span className="flex-1">{error}</span>
-          <button type="button" onClick={() => void load()} className="ast-focus h-8 rounded-full px-3 text-[11px] font-semibold" style={{ border: "1px solid var(--border)" }}>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="ast-focus h-8 rounded-full px-3 text-[11px] font-semibold"
+            style={{ border: "1px solid var(--border)" }}
+          >
             {ar ? "إعادة" : "Retry"}
           </button>
         </div>
@@ -537,13 +582,21 @@ export function ServiceDirectoryPanel() {
 
       {!loading && !error && payload && active && (
         <>
-          <div className="flex flex-wrap items-center gap-2 rounded-[10px] p-2.5 text-[11px]" style={card}>
-            <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: "var(--status-steady)" }} />
+          <div
+            className="flex flex-wrap items-center gap-2 rounded-[10px] p-2.5 text-[11px]"
+            style={card}
+          >
+            <ShieldCheck
+              className="h-3.5 w-3.5"
+              strokeWidth={1.75}
+              style={{ color: "var(--status-steady)" }}
+            />
             <span className="font-mono" style={{ color: "var(--brand-400)" }}>
               {active.version}
             </span>
             <span style={{ color: "var(--text-lo)" }}>
-              {ar ? "الحي" : "live"}: {payload.currentPublishedId ?? (ar ? "الافتراضي المشحون" : "shipped default")}
+              {ar ? "الحي" : "live"}:{" "}
+              {payload.currentPublishedId ?? (ar ? "الافتراضي المشحون" : "shipped default")}
             </span>
             <span style={{ color: "var(--text-mid)" }}>
               {ar ? "الإصدارات" : "versions"}: {payload.versions.length}
@@ -578,7 +631,9 @@ export function ServiceDirectoryPanel() {
 
             {Object.entries(active.availability ?? {}).length === 0 ? (
               <p className="mt-2 text-[11px]" style={{ color: "var(--text-mid)" }}>
-                {ar ? "لا يوجد غياب مسجَّل." : "No absence recorded — every owner is at their desk."}
+                {ar
+                  ? "لا يوجد غياب مسجَّل."
+                  : "No absence recorded — every owner is at their desk."}
               </p>
             ) : (
               <ul className="mt-2 space-y-1.5">
@@ -591,9 +646,7 @@ export function ServiceDirectoryPanel() {
                         className="flex flex-wrap items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px]"
                         style={{ background: "var(--surface-0)", color: "var(--text-mid)" }}
                       >
-                        <span style={{ color: "var(--text-hi)" }}>
-                          {person?.name ?? ownerId}
-                        </span>
+                        <span style={{ color: "var(--text-hi)" }}>{person?.name ?? ownerId}</span>
                         <span className="tabular" style={{ color: "var(--text-lo)" }}>
                           {window.from ? window.from.slice(0, 10) : "—"} →{" "}
                           {window.to ? window.to.slice(0, 10) : "open-ended"}
@@ -725,8 +778,15 @@ export function ServiceDirectoryPanel() {
             </h2>
             <div className="mt-2 grid gap-2 md:grid-cols-2">
               {Object.entries(active.groupOwners).map(([key, slot]) => (
-                <div key={key} className="rounded-md p-2" style={{ background: "var(--surface-0)" }}>
-                  <div className="mb-1 text-[11px] font-semibold" style={{ color: "var(--text-hi)" }}>
+                <div
+                  key={key}
+                  className="rounded-md p-2"
+                  style={{ background: "var(--surface-0)" }}
+                >
+                  <div
+                    className="mb-1 text-[11px] font-semibold"
+                    style={{ color: "var(--text-hi)" }}
+                  >
                     {key}
                   </div>
                   <SlotEditor
@@ -753,7 +813,11 @@ export function ServiceDirectoryPanel() {
                     onChange={(e) => setNewQueueType(e.target.value)}
                     aria-label={ar ? "نوع الطلب" : "Request type"}
                     className="ast-focus h-8 rounded-md px-1.5 text-[11px]"
-                    style={{ background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-hi)" }}
+                    style={{
+                      background: "var(--surface-2)",
+                      border: "1px solid var(--border)",
+                      color: "var(--text-hi)",
+                    }}
                   >
                     {payload.requestTypes.map((t) => (
                       <option key={t} value={t}>
@@ -766,7 +830,11 @@ export function ServiceDirectoryPanel() {
                     onChange={(e) => setNewQueueLocation(e.target.value)}
                     aria-label={ar ? "الموقع" : "Location"}
                     className="ast-focus h-8 rounded-md px-1.5 text-[11px]"
-                    style={{ background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-hi)" }}
+                    style={{
+                      background: "var(--surface-2)",
+                      border: "1px solid var(--border)",
+                      color: "var(--text-hi)",
+                    }}
                   >
                     {payload.locations.map((l) => (
                       <option key={l} value={l}>
@@ -788,7 +856,11 @@ export function ServiceDirectoryPanel() {
             </div>
             <div className="mt-2 space-y-1.5">
               {Object.entries(active.locationQueues).map(([key, slot]) => (
-                <div key={key} className="rounded-md p-2" style={{ background: "var(--surface-0)" }}>
+                <div
+                  key={key}
+                  className="rounded-md p-2"
+                  style={{ background: "var(--surface-0)" }}
+                >
                   <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px]">
                     <span className="font-mono" style={{ color: "var(--brand-400)" }}>
                       {key}
@@ -815,8 +887,15 @@ export function ServiceDirectoryPanel() {
               </h2>
               <div className="mt-2 space-y-1.5">
                 {Object.entries(active.stepOwners).map(([key, slot]) => (
-                  <div key={key} className="rounded-md p-2" style={{ background: "var(--surface-0)" }}>
-                    <div className="mb-1 text-[11px] font-mono" style={{ color: "var(--brand-400)" }}>
+                  <div
+                    key={key}
+                    className="rounded-md p-2"
+                    style={{ background: "var(--surface-0)" }}
+                  >
+                    <div
+                      className="mb-1 text-[11px] font-mono"
+                      style={{ color: "var(--brand-400)" }}
+                    >
                       {key}
                     </div>
                     <SlotEditor
@@ -838,7 +917,10 @@ export function ServiceDirectoryPanel() {
               </h2>
               {active.dutyContact && (
                 <div className="mt-2 rounded-md p-2" style={{ background: "var(--surface-0)" }}>
-                  <div className="mb-1 text-[11px] font-semibold" style={{ color: "var(--text-hi)" }}>
+                  <div
+                    className="mb-1 text-[11px] font-semibold"
+                    style={{ color: "var(--text-hi)" }}
+                  >
                     {ar ? "الجهة الأخيرة" : "Terminal contact"}
                   </div>
                   <SlotEditor
@@ -852,11 +934,19 @@ export function ServiceDirectoryPanel() {
               )}
               <div className="mt-2 space-y-1.5">
                 {Object.entries(active.hrbpRotation).map(([who, backup]) => (
-                  <div key={who} className="flex items-center gap-2 rounded-md p-2 text-[11px]" style={{ background: "var(--surface-0)" }}>
+                  <div
+                    key={who}
+                    className="flex items-center gap-2 rounded-md p-2 text-[11px]"
+                    style={{ background: "var(--surface-0)" }}
+                  >
                     <span className="font-mono" style={{ color: "var(--text-hi)" }}>
                       {who}
                     </span>
-                    <ArrowRight className="h-3 w-3" strokeWidth={1.75} style={{ color: "var(--text-lo)" }} />
+                    <ArrowRight
+                      className="h-3 w-3"
+                      strokeWidth={1.75}
+                      style={{ color: "var(--text-lo)" }}
+                    />
                     <select
                       aria-label={`rotation backup for ${who}`}
                       value={backup}
@@ -888,14 +978,21 @@ export function ServiceDirectoryPanel() {
               <p className="mt-2 text-[10px]" style={{ color: "var(--text-lo)" }}>
                 {ar
                   ? "عند تجاوز مهلة الاستلام يُعاد توجيه التصعيد إلى البديل المسمّى، لا إلى «فريق الموارد البشرية»."
-                  : "When acknowledgement lapses, an escalation moves to the named backup, never to \"the HR team\"."}
+                  : 'When acknowledgement lapses, an escalation moves to the named backup, never to "the HR team".'}
               </p>
             </section>
           </div>
 
           <section className="rounded-[14px] p-4" style={card}>
-            <h2 className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: "var(--text-hi)" }}>
-              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+            <h2
+              className="flex items-center gap-2 text-[13px] font-semibold"
+              style={{ color: "var(--text-hi)" }}
+            >
+              <RotateCcw
+                className="h-3.5 w-3.5"
+                strokeWidth={1.75}
+                style={{ color: "var(--brand-400)" }}
+              />
               {ar ? "الإصدارات" : "Versions"}
               <span className="text-[11px] font-normal" style={{ color: "var(--text-lo)" }}>
                 {ar ? "المنشور لا يُعدّل" : "published is immutable"}
@@ -912,7 +1009,14 @@ export function ServiceDirectoryPanel() {
                 {payload.versions.map((v) => {
                   const expanded = expandedVersion === v.id;
                   return (
-                    <li key={v.id} className="rounded-md" style={{ background: "var(--surface-0)", border: "1px solid var(--border-soft)" }}>
+                    <li
+                      key={v.id}
+                      className="rounded-md"
+                      style={{
+                        background: "var(--surface-0)",
+                        border: "1px solid var(--border-soft)",
+                      }}
+                    >
                       <div className="flex flex-wrap items-center gap-2 p-2 text-[11px]">
                         <button
                           type="button"
@@ -922,13 +1026,19 @@ export function ServiceDirectoryPanel() {
                           style={{ color: "var(--brand-400)" }}
                         >
                           {v.id}
-                          <ChevronDown className={`h-3 w-3 transition-transform ${expanded ? "rotate-180" : ""}`} strokeWidth={2} />
+                          <ChevronDown
+                            className={`h-3 w-3 transition-transform ${expanded ? "rotate-180" : ""}`}
+                            strokeWidth={2}
+                          />
                         </button>
                         <span className="font-mono" style={{ color: "var(--text-mid)" }}>
                           {v.version}
                         </span>
                         <StatusChip status={v.status} ar={ar} />
-                        <span className="min-w-0 flex-1 truncate" style={{ color: "var(--text-mid)" }}>
+                        <span
+                          className="min-w-0 flex-1 truncate"
+                          style={{ color: "var(--text-mid)" }}
+                        >
                           {v.note}
                         </span>
                         <span style={{ color: "var(--text-lo)" }}>
@@ -936,39 +1046,116 @@ export function ServiceDirectoryPanel() {
                           {v.approverId ? ` → ${v.approverId}` : ""}
                         </span>
                         {v.status === "draft" && (
-                          <button type="button" onClick={() => void act(v.id, "submit")} disabled={busy !== null} className="ast-focus h-7 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50" style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}>
-                            {busy === `${v.id}:submit` ? <Loader2 className="h-3 w-3 animate-spin" /> : ar ? "إرسال" : "Submit"}
+                          <button
+                            type="button"
+                            onClick={() => void act(v.id, "submit")}
+                            disabled={busy !== null}
+                            className="ast-focus h-7 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50"
+                            style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
+                          >
+                            {busy === `${v.id}:submit` ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : ar ? (
+                              "إرسال"
+                            ) : (
+                              "Submit"
+                            )}
                           </button>
                         )}
                         {v.status === "in_review" && (
                           <>
-                            <button type="button" onClick={() => void act(v.id, "approve")} disabled={busy !== null} className="ast-focus h-7 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50" style={{ border: "1px solid var(--border)", color: "var(--brand-400)" }}>
-                              {busy === `${v.id}:approve` ? <Loader2 className="h-3 w-3 animate-spin" /> : ar ? "اعتماد" : "Approve"}
+                            <button
+                              type="button"
+                              onClick={() => void act(v.id, "approve")}
+                              disabled={busy !== null}
+                              className="ast-focus h-7 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50"
+                              style={{
+                                border: "1px solid var(--border)",
+                                color: "var(--brand-400)",
+                              }}
+                            >
+                              {busy === `${v.id}:approve` ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : ar ? (
+                                "اعتماد"
+                              ) : (
+                                "Approve"
+                              )}
                             </button>
-                            <button type="button" onClick={() => void act(v.id, "reject", ar ? "مرفوض من مركز العمليات" : "rejected from Operations workspace")} disabled={busy !== null} className="ast-focus h-7 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50" style={{ border: "1px solid var(--border)", color: "var(--status-friction)" }}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void act(
+                                  v.id,
+                                  "reject",
+                                  ar
+                                    ? "مرفوض من مركز العمليات"
+                                    : "rejected from Operations workspace",
+                                )
+                              }
+                              disabled={busy !== null}
+                              className="ast-focus h-7 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50"
+                              style={{
+                                border: "1px solid var(--border)",
+                                color: "var(--status-friction)",
+                              }}
+                            >
                               {ar ? "رفض" : "Reject"}
                             </button>
                           </>
                         )}
                         {v.status === "approved" && (
-                          <button type="button" onClick={() => void act(v.id, "publish")} disabled={busy !== null} className="ast-focus h-7 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50" style={{ background: "var(--accent-500)", color: "var(--surface-0)" }}>
-                            {busy === `${v.id}:publish` ? <Loader2 className="h-3 w-3 animate-spin" /> : ar ? "نشر" : "Publish"}
+                          <button
+                            type="button"
+                            onClick={() => void act(v.id, "publish")}
+                            disabled={busy !== null}
+                            className="ast-focus h-7 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50"
+                            style={{ background: "var(--accent-500)", color: "var(--surface-0)" }}
+                          >
+                            {busy === `${v.id}:publish` ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : ar ? (
+                              "نشر"
+                            ) : (
+                              "Publish"
+                            )}
                           </button>
                         )}
                         {(v.status === "superseded" || v.status === "rolled_back") && (
-                          <button type="button" onClick={() => void act(v.id, "rollback")} disabled={busy !== null} className="ast-focus h-7 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50" style={{ border: "1px solid var(--border)", color: "var(--status-watch)" }}>
-                            {busy === `${v.id}:rollback` ? <Loader2 className="h-3 w-3 animate-spin" /> : ar ? "استعادة" : "Roll back"}
+                          <button
+                            type="button"
+                            onClick={() => void act(v.id, "rollback")}
+                            disabled={busy !== null}
+                            className="ast-focus h-7 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50"
+                            style={{
+                              border: "1px solid var(--border)",
+                              color: "var(--status-watch)",
+                            }}
+                          >
+                            {busy === `${v.id}:rollback` ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : ar ? (
+                              "استعادة"
+                            ) : (
+                              "Roll back"
+                            )}
                           </button>
                         )}
                         {v.status === "published" && (
-                          <span className="inline-flex items-center gap-1 text-[10px]" style={{ color: "var(--status-steady)" }}>
+                          <span
+                            className="inline-flex items-center gap-1 text-[10px]"
+                            style={{ color: "var(--status-steady)" }}
+                          >
                             <Check className="h-3 w-3" strokeWidth={2} />
                             {ar ? "حي" : "live"}
                           </span>
                         )}
                       </div>
                       {expanded && (
-                        <div className="border-t px-2 py-2 text-[10px]" style={{ borderColor: "var(--border-soft)", color: "var(--text-mid)" }}>
+                        <div
+                          className="border-t px-2 py-2 text-[10px]"
+                          style={{ borderColor: "var(--border-soft)", color: "var(--text-mid)" }}
+                        >
                           <div className="mb-1" style={{ color: "var(--text-lo)" }}>
                             {ar ? "السجل" : "History"} · {new Date(v.createdAt).toLocaleString()}
                           </div>

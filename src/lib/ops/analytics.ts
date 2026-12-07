@@ -26,7 +26,11 @@ import { computeStepStates } from "@/lib/engine/state";
 import { addWorkingHours, calendarFor } from "@/lib/engine/calendar";
 import { engineNow } from "@/lib/engine/clock";
 import { GROUP_OWNERS, personById } from "@/lib/requests/directory";
-import { acknowledgementSamples, resolutionSamples, requestTimeline } from "@/lib/requests/lifecycle";
+import {
+  acknowledgementSamples,
+  resolutionSamples,
+  requestTimeline,
+} from "@/lib/requests/lifecycle";
 import { allEscalations } from "@/lib/escalations/store";
 
 export const MIN_GROUP_SIZE = 5;
@@ -134,10 +138,7 @@ function median(values: number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
-  return round(
-    sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid],
-    1,
-  );
+  return round(sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid], 1);
 }
 
 /**
@@ -199,9 +200,12 @@ export function buildAnalytics(filters: AnalyticsFilters = {}): AnalyticsResult 
       const breached = state.breachLevel === "breached" || state.breachLevel === "hard";
       if (state.breachLevel === "breached") breachedSteps += 1;
       if (state.breachLevel === "hard") hardBreachedSteps += 1;
-      const cell =
-        dependencyMap.get(step.ownerGroup) ??
-        { hours: [] as number[], employees: new Set<string>(), open: 0, breached: 0 };
+      const cell = dependencyMap.get(step.ownerGroup) ?? {
+        hours: [] as number[],
+        employees: new Set<string>(),
+        open: 0,
+        breached: 0,
+      };
       cell.open += 1;
       if (breached) cell.breached += 1;
       if (state.startedAt && !state.untimed) cell.hours.push(state.workingElapsedHours);
@@ -243,8 +247,7 @@ export function buildAnalytics(filters: AnalyticsFilters = {}): AnalyticsResult 
     return addWorkingHours(r.openedAt, r.slaHours, cal, pauses, new Date(r.openedAt));
   };
   const relevantRequests = PACK_REQUESTS.filter(
-    (r) =>
-      inPopulation(r.employeeId) && (ownerGroup === "all" || r.ownerGroup === ownerGroup),
+    (r) => inPopulation(r.employeeId) && (ownerGroup === "all" || r.ownerGroup === ownerGroup),
   );
   const openRequests = relevantRequests.filter((r) => OPEN_REQUEST_STATUSES.has(r.status));
   const resolvedRequests = relevantRequests.filter((r) => RESOLVED_REQUEST_STATUSES.has(r.status));
@@ -366,10 +369,7 @@ export function buildAnalytics(filters: AnalyticsFilters = {}): AnalyticsResult 
       meanGrounding:
         answered.length === 0
           ? null
-          : round(
-              answered.reduce((sum, a) => sum + a.groundingScore, 0) / answered.length,
-              2,
-            ),
+          : round(answered.reduce((sum, a) => sum + a.groundingScore, 0) / answered.length, 2),
       byIntent: [...intentMap.entries()]
         .map(([intent, cell]) => ({ intent, ...cell }))
         .sort((a, b) => b.count - a.count),

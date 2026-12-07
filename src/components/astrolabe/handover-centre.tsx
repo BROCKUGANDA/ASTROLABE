@@ -347,12 +347,36 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
   const ar = locale === "ar";
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const [checks, setChecks] = useState<LiveCheck[]>([
-    { id: "health", label: "Health endpoint", labelAr: "نقطة الصحة", state: "pending", detail: "…" },
+    {
+      id: "health",
+      label: "Health endpoint",
+      labelAr: "نقطة الصحة",
+      state: "pending",
+      detail: "…",
+    },
     { id: "ready", label: "Readiness", labelAr: "الجاهزية", state: "pending", detail: "…" },
     { id: "audit", label: "Audit chain", labelAr: "سلسلة التدقيق", state: "pending", detail: "…" },
-    { id: "platform", label: "Platform snapshot", labelAr: "لقطة المنصة", state: "pending", detail: "…" },
-    { id: "workflows", label: "Workflow registry", labelAr: "سجل سير العمل", state: "pending", detail: "…" },
-    { id: "policies", label: "Policy registry", labelAr: "سجل السياسات", state: "pending", detail: "…" },
+    {
+      id: "platform",
+      label: "Platform snapshot",
+      labelAr: "لقطة المنصة",
+      state: "pending",
+      detail: "…",
+    },
+    {
+      id: "workflows",
+      label: "Workflow registry",
+      labelAr: "سجل سير العمل",
+      state: "pending",
+      detail: "…",
+    },
+    {
+      id: "policies",
+      label: "Policy registry",
+      labelAr: "سجل السياسات",
+      state: "pending",
+      detail: "…",
+    },
   ]);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
@@ -416,7 +440,10 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
           }),
         )
         .catch((e: unknown) =>
-          update("workflows", { state: "fail", detail: e instanceof Error ? e.message : String(e) }),
+          update("workflows", {
+            state: "fail",
+            detail: e instanceof Error ? e.message : String(e),
+          }),
         ),
       readJson<{ policies: unknown[]; retrievableNow: number }>("/api/v1/admin/policies")
         .then((d) =>
@@ -566,10 +593,7 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
             className="ast-focus inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium disabled:opacity-50"
             style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
           >
-            <RefreshCw
-              className={`h-3 w-3 ${checking ? "animate-spin" : ""}`}
-              strokeWidth={1.75}
-            />
+            <RefreshCw className={`h-3 w-3 ${checking ? "animate-spin" : ""}`} strokeWidth={1.75} />
             {ar ? "أعد الفحص" : "Re-run"}
           </button>
         </div>
@@ -743,8 +767,12 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
                     {item.detail}
                   </span>
                   {done && sign?.at && (
-                    <span className="mt-0.5 block text-[10px] tabular" style={{ color: "var(--status-steady)" }}>
-                      ✓ {sign.by || (ar ? "بدون اسم" : "unnamed")} · {new Date(sign.at).toLocaleString()}
+                    <span
+                      className="mt-0.5 block text-[10px] tabular"
+                      style={{ color: "var(--status-steady)" }}
+                    >
+                      ✓ {sign.by || (ar ? "بدون اسم" : "unnamed")} ·{" "}
+                      {new Date(sign.at).toLocaleString()}
                     </span>
                   )}
                 </span>
@@ -756,7 +784,13 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
                 >
                   {ar ? "افتح" : "Open"}
                 </button>
-                <label className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[10px] font-semibold" style={{ border: "1px solid var(--border)", color: done ? "var(--status-steady)" : "var(--text-mid)" }}>
+                <label
+                  className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[10px] font-semibold"
+                  style={{
+                    border: "1px solid var(--border)",
+                    color: done ? "var(--status-steady)" : "var(--text-mid)",
+                  }}
+                >
                   <input
                     type="checkbox"
                     checked={done}

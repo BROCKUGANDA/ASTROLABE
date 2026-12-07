@@ -70,8 +70,12 @@ describe("owner availability", () => {
   test("an unavailable owner with no available backup still names a human", () => {
     const directory: OwnerDirectory = cloneDirectory(DEFAULT_DIRECTORY);
     directory.availability = {
-      "O-FAC-1": [{ from: "2024-10-01T00:00:00Z", to: "2024-11-01T00:00:00Z", reason: "Long leave" }],
-      "O-HR-1": [{ from: "2024-10-01T00:00:00Z", to: "2024-11-01T00:00:00Z", reason: "Long leave" }],
+      "O-FAC-1": [
+        { from: "2024-10-01T00:00:00Z", to: "2024-11-01T00:00:00Z", reason: "Long leave" },
+      ],
+      "O-HR-1": [
+        { from: "2024-10-01T00:00:00Z", to: "2024-11-01T00:00:00Z", reason: "Long leave" },
+      ],
     };
     const emp = employeeAt("DXB");
     const resolution = resolveOwnerFromDirectory("facilities", emp, {

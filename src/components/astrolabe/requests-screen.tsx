@@ -1219,10 +1219,7 @@ interface HistoryPayload {
 }
 
 /** Icon and copy for each kind of transition in the lifecycle log. */
-const HISTORY_STYLE: Record<
-  string,
-  { Icon: LucideIcon; en: string; ar: string; tone: string }
-> = {
+const HISTORY_STYLE: Record<string, { Icon: LucideIcon; en: string; ar: string; tone: string }> = {
   submitted: { Icon: Send, en: "Submitted", ar: "تم الإرسال", tone: "var(--brand-400)" },
   acknowledged: {
     Icon: CheckCircle2,
@@ -1411,7 +1408,6 @@ function RequestTimeline({ req, locale }: { req: ServiceRequest; locale: "en" | 
     </div>
   );
 }
-
 
 /* ---------- Journey context attached (expandable) ---------- */
 

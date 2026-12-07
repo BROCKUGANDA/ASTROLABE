@@ -242,22 +242,16 @@ function EventRow({
                   <span className="font-mono">{row.causationId ?? "—"}</span>
                 </div>
                 <div>
-                  <span style={{ color: "var(--text-lo)" }}>
-                    {ar ? "المصدر" : "Provenance"}:{" "}
-                  </span>
+                  <span style={{ color: "var(--text-lo)" }}>{ar ? "المصدر" : "Provenance"}: </span>
                   {row.provenance}
                 </div>
                 <div>
-                  <span style={{ color: "var(--text-lo)" }}>
-                    {ar ? "السلامة" : "Integrity"}:{" "}
-                  </span>
+                  <span style={{ color: "var(--text-lo)" }}>{ar ? "السلامة" : "Integrity"}: </span>
                   {ar ? integrity.labelAr : integrity.label}
                 </div>
                 {row.detail && (
                   <div className="sm:col-span-2">
-                    <span style={{ color: "var(--text-lo)" }}>
-                      {ar ? "التفاصيل" : "Detail"}:{" "}
-                    </span>
+                    <span style={{ color: "var(--text-lo)" }}>{ar ? "التفاصيل" : "Detail"}: </span>
                     <span className="break-words">{row.detail}</span>
                   </div>
                 )}
@@ -327,7 +321,11 @@ function ReplayPanel({
         className="text-[13px] font-semibold flex items-center gap-2"
         style={{ color: "var(--text-hi)" }}
       >
-        <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+        <RotateCcw
+          className="h-3.5 w-3.5"
+          strokeWidth={1.75}
+          style={{ color: "var(--brand-400)" }}
+        />
         {ar ? "إعادة معاينة (قراءة فقط)" : "Replay preview (read-only)"}
       </h3>
       <p className="mt-1 text-[11px]" style={{ color: "var(--text-mid)" }}>
@@ -336,7 +334,10 @@ function ReplayPanel({
           : "Folds admitted connector events into one employee's assessment on the same clock and shows the diff. It writes nothing and runs no external side effect."}
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+        <label
+          className="flex flex-col gap-1 text-[10px] uppercase tracking-wide"
+          style={{ color: "var(--text-lo)" }}
+        >
           {ar ? "الموظف" : "Employee"}
           <select
             value={employee}
@@ -358,7 +359,10 @@ function ReplayPanel({
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+        <label
+          className="flex flex-col gap-1 text-[10px] uppercase tracking-wide"
+          style={{ color: "var(--text-lo)" }}
+        >
           {ar ? "الساعة (اختياري)" : "Clock (optional)"}
           <input
             type="datetime-local"
@@ -427,7 +431,10 @@ function ReplayPanel({
                   {diff.excludedEventIds.length} {ar ? "بعد الساعة" : "after clock"}
                 </Chip>
               )}
-              {(diff.changed.band || diff.changed.score || diff.changed.stage || diff.changed.nextStep) ? (
+              {diff.changed.band ||
+              diff.changed.score ||
+              diff.changed.stage ||
+              diff.changed.nextStep ? (
                 <Chip color="var(--accent-500)">{ar ? "هناك تغيير" : "changed"}</Chip>
               ) : (
                 <Chip color="var(--status-steady)">{ar ? "لا تغيير" : "no change"}</Chip>
@@ -536,7 +543,11 @@ export function EventCentre() {
             className="flex items-center gap-2 text-[22px] font-semibold tracking-tight"
             style={{ color: "var(--text-hi)" }}
           >
-            <Activity className="h-5 w-5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+            <Activity
+              className="h-5 w-5"
+              strokeWidth={1.75}
+              style={{ color: "var(--brand-400)" }}
+            />
             {ar ? "مركز الأحداث" : "Event Centre"}
           </h1>
           <p className="mt-1 max-w-[70ch] text-[12px]" style={{ color: "var(--text-mid)" }}>
@@ -551,7 +562,10 @@ export function EventCentre() {
           className="ast-focus inline-flex h-9 items-center gap-2 rounded-full px-3 text-[12px] font-medium"
           style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} strokeWidth={1.75} />
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+            strokeWidth={1.75}
+          />
           {ar ? "تحديث" : "Refresh"}
         </button>
       </header>
@@ -616,7 +630,10 @@ export function EventCentre() {
               }}
             />
           </label>
-          <label className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--text-lo)" }}>
+          <label
+            className="flex items-center gap-1.5 text-[11px]"
+            style={{ color: "var(--text-lo)" }}
+          >
             {ar ? "الموظف" : "Employee"}
             <select
               value={employeeId}
@@ -636,7 +653,10 @@ export function EventCentre() {
               ))}
             </select>
           </label>
-          <label className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--text-lo)" }}>
+          <label
+            className="flex items-center gap-1.5 text-[11px]"
+            style={{ color: "var(--text-lo)" }}
+          >
             {ar ? "من" : "From"}
             <input
               type="date"
@@ -651,7 +671,10 @@ export function EventCentre() {
               }}
             />
           </label>
-          <label className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--text-lo)" }}>
+          <label
+            className="flex items-center gap-1.5 text-[11px]"
+            style={{ color: "var(--text-lo)" }}
+          >
             {ar ? "إلى" : "To"}
             <input
               type="date"
@@ -668,7 +691,11 @@ export function EventCentre() {
           </label>
         </div>
 
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label={ar ? "تصفية النوع" : "Filter by type"}>
+        <div
+          className="flex flex-wrap gap-1.5"
+          role="group"
+          aria-label={ar ? "تصفية النوع" : "Filter by type"}
+        >
           <button
             type="button"
             onClick={() => setCategory("all")}
@@ -695,7 +722,9 @@ export function EventCentre() {
                 aria-pressed={active}
                 className="ast-focus inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium"
                 style={{
-                  background: active ? `color-mix(in srgb, ${meta.color} 18%, var(--surface-2))` : "var(--surface-2)",
+                  background: active
+                    ? `color-mix(in srgb, ${meta.color} 18%, var(--surface-2))`
+                    : "var(--surface-2)",
                   color: active ? meta.color : "var(--text-mid)",
                   border: `1px solid ${active ? `color-mix(in srgb, ${meta.color} 45%, transparent)` : "var(--border)"}`,
                 }}
@@ -792,7 +821,10 @@ export function EventCentre() {
             </ul>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]" style={{ color: "var(--text-lo)" }}>
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+            style={{ color: "var(--text-lo)" }}
+          >
             <span className="tabular">
               {ar
                 ? `عرض ${page.rows.length} من ${page.matched} مطابق (${page.total} إجمالاً)`
@@ -820,7 +852,11 @@ export function EventCentre() {
             {page.clockNote}
           </div>
 
-          <ReplayPanel locale={locale} employeeId={employeeId || "E-1042"} onEmployee={setEmployeeId} />
+          <ReplayPanel
+            locale={locale}
+            employeeId={employeeId || "E-1042"}
+            onEmployee={setEmployeeId}
+          />
         </>
       )}
     </div>

@@ -163,7 +163,8 @@ export function PolicyAdministrationPanel() {
           body: JSON.stringify({ action, reason }),
         });
         const body = (await res.json()) as ApiEnvelope<RegisteredPolicy>;
-        if (!res.ok || !body.ok) throw new Error(body.error?.message ?? `Request failed (${res.status})`);
+        if (!res.ok || !body.ok)
+          throw new Error(body.error?.message ?? `Request failed (${res.status})`);
         await load();
       } catch (err) {
         setActionError(err instanceof Error ? err.message : String(err));
@@ -198,7 +199,8 @@ export function PolicyAdministrationPanel() {
         body: JSON.stringify({ chunk, ownerId: form.ownerId.trim() }),
       });
       const body = (await res.json()) as ApiEnvelope<RegisteredPolicy>;
-      if (!res.ok || !body.ok) throw new Error(body.error?.message ?? `Request failed (${res.status})`);
+      if (!res.ok || !body.ok)
+        throw new Error(body.error?.message ?? `Request failed (${res.status})`);
       setForm(null);
       await load();
     } catch (err) {
@@ -208,51 +210,48 @@ export function PolicyAdministrationPanel() {
     }
   }, [form, load]);
 
-  const testRetrieval = useCallback(
-    async (policy: RegisteredPolicy) => {
-      const id = policy.chunk.id;
-      const q = `${policy.chunk.section} ${policy.chunk.title}`.trim().slice(0, 80);
-      setRetrieval((prev) => ({ ...prev, [id]: { loading: true, query: q, hits: [], includesSelf: false } }));
-      try {
-        const params = new URLSearchParams({ q, doc: policy.chunk.docSlug });
-        const res = await fetch(`/api/v1/policies/search?${params.toString()}`, {
-          credentials: "same-origin",
-        });
-        const body = (await res.json()) as ApiEnvelope<{ results?: SearchHit[]; hits?: SearchHit[] }>;
-        if (!res.ok || !body.ok || !body.data) {
-          throw new Error(body.error?.message ?? `Request failed (${res.status})`);
-        }
-        const hits = body.data.results ?? body.data.hits ?? [];
-        setRetrieval((prev) => ({
-          ...prev,
-          [id]: {
-            loading: false,
-            query: q,
-            hits: hits.slice(0, 4),
-            includesSelf: hits.some((h) => h.chunkId === id),
-          },
-        }));
-      } catch (err) {
-        setRetrieval((prev) => ({
-          ...prev,
-          [id]: {
-            loading: false,
-            query: q,
-            hits: [],
-            includesSelf: false,
-            error: err instanceof Error ? err.message : String(err),
-          },
-        }));
+  const testRetrieval = useCallback(async (policy: RegisteredPolicy) => {
+    const id = policy.chunk.id;
+    const q = `${policy.chunk.section} ${policy.chunk.title}`.trim().slice(0, 80);
+    setRetrieval((prev) => ({
+      ...prev,
+      [id]: { loading: true, query: q, hits: [], includesSelf: false },
+    }));
+    try {
+      const params = new URLSearchParams({ q, doc: policy.chunk.docSlug });
+      const res = await fetch(`/api/v1/policies/search?${params.toString()}`, {
+        credentials: "same-origin",
+      });
+      const body = (await res.json()) as ApiEnvelope<{ results?: SearchHit[]; hits?: SearchHit[] }>;
+      if (!res.ok || !body.ok || !body.data) {
+        throw new Error(body.error?.message ?? `Request failed (${res.status})`);
       }
-    },
-    [],
-  );
+      const hits = body.data.results ?? body.data.hits ?? [];
+      setRetrieval((prev) => ({
+        ...prev,
+        [id]: {
+          loading: false,
+          query: q,
+          hits: hits.slice(0, 4),
+          includesSelf: hits.some((h) => h.chunkId === id),
+        },
+      }));
+    } catch (err) {
+      setRetrieval((prev) => ({
+        ...prev,
+        [id]: {
+          loading: false,
+          query: q,
+          hits: [],
+          includesSelf: false,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      }));
+    }
+  }, []);
 
   const policies = data?.policies ?? [];
-  const docs = useMemo(
-    () => [...new Set(policies.map((p) => p.chunk.docSlug))].sort(),
-    [policies],
-  );
+  const docs = useMemo(() => [...new Set(policies.map((p) => p.chunk.docSlug))].sort(), [policies]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return policies.filter((p) => {
@@ -319,7 +318,11 @@ export function PolicyAdministrationPanel() {
             className="flex items-center gap-2 text-[22px] font-semibold tracking-tight"
             style={{ color: "var(--text-hi)" }}
           >
-            <BookOpen className="h-5 w-5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+            <BookOpen
+              className="h-5 w-5"
+              strokeWidth={1.75}
+              style={{ color: "var(--brand-400)" }}
+            />
             {ar ? "إدارة السياسات" : "Policy administration"}
           </h1>
           <p className="mt-1 max-w-[76ch] text-[12px]" style={{ color: "var(--text-mid)" }}>
@@ -346,7 +349,10 @@ export function PolicyAdministrationPanel() {
             className="ast-focus inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium"
             style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} strokeWidth={1.75} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+              strokeWidth={1.75}
+            />
             {ar ? "تحديث" : "Refresh"}
           </button>
         </div>
@@ -356,11 +362,24 @@ export function PolicyAdministrationPanel() {
         <div
           role="alert"
           className="flex items-start gap-2 rounded-[10px] p-3 text-[11px]"
-          style={{ background: "var(--surface-1)", border: "1px solid var(--status-friction)", color: "var(--text-mid)" }}
+          style={{
+            background: "var(--surface-1)",
+            border: "1px solid var(--status-friction)",
+            color: "var(--text-mid)",
+          }}
         >
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} style={{ color: "var(--status-friction)" }} />
+          <AlertTriangle
+            className="mt-0.5 h-3.5 w-3.5 shrink-0"
+            strokeWidth={1.75}
+            style={{ color: "var(--status-friction)" }}
+          />
           <span className="flex-1">{actionError}</span>
-          <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss" className="ast-focus">
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label="Dismiss"
+            className="ast-focus"
+          >
             <X className="h-3.5 w-3.5" strokeWidth={2} />
           </button>
         </div>
@@ -368,8 +387,15 @@ export function PolicyAdministrationPanel() {
 
       {form && (
         <section className="rounded-[14px] p-4" style={card}>
-          <h2 className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: "var(--text-hi)" }}>
-            <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+          <h2
+            className="flex items-center gap-2 text-[13px] font-semibold"
+            style={{ color: "var(--text-hi)" }}
+          >
+            <FilePlus2
+              className="h-3.5 w-3.5"
+              strokeWidth={1.75}
+              style={{ color: "var(--brand-400)" }}
+            />
             {form.sourceId
               ? ar
                 ? `إصدار جديد من ${form.sourceId}`
@@ -390,7 +416,11 @@ export function PolicyAdministrationPanel() {
                 ["titleAr", ar ? "العنوان (AR)" : "Title (AR)"],
               ] as const
             ).map(([key, label]) => (
-              <label key={key} className="flex flex-col gap-1 text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+              <label
+                key={key}
+                className="flex flex-col gap-1 text-[10px] uppercase tracking-wide"
+                style={{ color: "var(--text-lo)" }}
+              >
                 {label}
                 <input
                   value={form[key]}
@@ -400,7 +430,10 @@ export function PolicyAdministrationPanel() {
                 />
               </label>
             ))}
-            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+            <label
+              className="flex flex-col gap-1 text-[10px] uppercase tracking-wide"
+              style={{ color: "var(--text-lo)" }}
+            >
               {ar ? "اللغة" : "Language"}
               <select
                 value={form.lang}
@@ -412,7 +445,10 @@ export function PolicyAdministrationPanel() {
                 <option value="ar">AR</option>
               </select>
             </label>
-            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+            <label
+              className="flex flex-col gap-1 text-[10px] uppercase tracking-wide"
+              style={{ color: "var(--text-lo)" }}
+            >
               {ar ? "ساري من" : "Effective"}
               <input
                 type="date"
@@ -422,7 +458,10 @@ export function PolicyAdministrationPanel() {
                 style={{ ...fieldStyle, colorScheme: "dark" }}
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+            <label
+              className="flex flex-col gap-1 text-[10px] uppercase tracking-wide"
+              style={{ color: "var(--text-lo)" }}
+            >
               {ar ? "مراجعة قبل" : "Review by"}
               <input
                 type="date"
@@ -433,7 +472,10 @@ export function PolicyAdministrationPanel() {
               />
             </label>
           </div>
-          <label className="mt-2 flex flex-col gap-1 text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+          <label
+            className="mt-2 flex flex-col gap-1 text-[10px] uppercase tracking-wide"
+            style={{ color: "var(--text-lo)" }}
+          >
             {ar ? "النص" : "Text"}
             <textarea
               value={form.text}
@@ -451,7 +493,11 @@ export function PolicyAdministrationPanel() {
               className="ast-focus inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[12px] font-semibold disabled:opacity-50"
               style={{ background: "var(--brand-500)", color: "var(--surface-0)" }}
             >
-              {busy === "create" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" strokeWidth={2} />}
+              {busy === "create" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Check className="h-3.5 w-3.5" strokeWidth={2} />
+              )}
               {ar ? "تسجيل المسودة" : "Register draft"}
             </button>
             <span className="text-[10px]" style={{ color: "var(--text-lo)" }}>
@@ -464,13 +510,32 @@ export function PolicyAdministrationPanel() {
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[
           { label: ar ? "القطع" : "Chunks", value: stats.total, color: "var(--text-hi)" },
-          { label: ar ? "قابلة للاستشهاد الآن" : "Citable now", value: stats.inForce, color: "var(--status-steady)" },
-          { label: ar ? "في الدورة" : "In lifecycle", value: stats.inReview, color: "var(--brand-400)" },
-          { label: ar ? "منتهية" : "Expired", value: stats.expired, color: stats.expired ? "var(--status-friction)" : "var(--text-mid)" },
-          { label: ar ? "لم تسرِ بعد" : "Future-dated", value: stats.future, color: stats.future ? "var(--status-watch)" : "var(--text-mid)" },
+          {
+            label: ar ? "قابلة للاستشهاد الآن" : "Citable now",
+            value: stats.inForce,
+            color: "var(--status-steady)",
+          },
+          {
+            label: ar ? "في الدورة" : "In lifecycle",
+            value: stats.inReview,
+            color: "var(--brand-400)",
+          },
+          {
+            label: ar ? "منتهية" : "Expired",
+            value: stats.expired,
+            color: stats.expired ? "var(--status-friction)" : "var(--text-mid)",
+          },
+          {
+            label: ar ? "لم تسرِ بعد" : "Future-dated",
+            value: stats.future,
+            color: stats.future ? "var(--status-watch)" : "var(--text-mid)",
+          },
         ].map((s) => (
           <div key={s.label} className="rounded-[10px] p-2.5" style={card}>
-            <div className="text-[10px] uppercase tracking-wide" style={{ color: "var(--text-lo)" }}>
+            <div
+              className="text-[10px] uppercase tracking-wide"
+              style={{ color: "var(--text-lo)" }}
+            >
               {s.label}
             </div>
             <div className="mt-0.5 text-[20px] font-semibold tabular" style={{ color: s.color }}>
@@ -483,16 +548,28 @@ export function PolicyAdministrationPanel() {
       <div className="flex flex-wrap items-center gap-2 rounded-[12px] p-3" style={card}>
         <label className="relative min-w-[220px] flex-1">
           <span className="sr-only">{ar ? "ابحث" : "Search"}</span>
-          <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2" strokeWidth={1.75} style={{ color: "var(--text-lo)" }} />
+          <Search
+            className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+            strokeWidth={1.75}
+            style={{ color: "var(--text-lo)" }}
+          />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={ar ? "ابحث بالمعرّف أو العنوان أو النص…" : "Search id, title, section or text…"}
+            placeholder={
+              ar ? "ابحث بالمعرّف أو العنوان أو النص…" : "Search id, title, section or text…"
+            }
             className="ast-focus h-9 w-full rounded-full ps-9 pe-3 text-[12px]"
             style={fieldStyle}
           />
         </label>
-        <select value={status} onChange={(e) => setStatus(e.target.value as PolicyStatus | "all")} aria-label={ar ? "الحالة" : "Status"} className="ast-focus h-9 rounded-full px-2 text-[12px]" style={fieldStyle}>
+        <select
+          value={status}
+          onChange={(e) => setStatus(e.target.value as PolicyStatus | "all")}
+          aria-label={ar ? "الحالة" : "Status"}
+          className="ast-focus h-9 rounded-full px-2 text-[12px]"
+          style={fieldStyle}
+        >
           <option value="all">{ar ? "كل الحالات" : "All statuses"}</option>
           {(Object.keys(STATUS_META) as PolicyStatus[]).map((s) => (
             <option key={s} value={s}>
@@ -500,12 +577,24 @@ export function PolicyAdministrationPanel() {
             </option>
           ))}
         </select>
-        <select value={lang} onChange={(e) => setLang(e.target.value as "all" | "en" | "ar")} aria-label={ar ? "اللغة" : "Language"} className="ast-focus h-9 rounded-full px-2 text-[12px]" style={fieldStyle}>
+        <select
+          value={lang}
+          onChange={(e) => setLang(e.target.value as "all" | "en" | "ar")}
+          aria-label={ar ? "اللغة" : "Language"}
+          className="ast-focus h-9 rounded-full px-2 text-[12px]"
+          style={fieldStyle}
+        >
           <option value="all">{ar ? "كل اللغات" : "All languages"}</option>
           <option value="en">EN</option>
           <option value="ar">AR</option>
         </select>
-        <select value={doc} onChange={(e) => setDoc(e.target.value)} aria-label={ar ? "الوثيقة" : "Document"} className="ast-focus h-9 rounded-full px-2 text-[12px]" style={fieldStyle}>
+        <select
+          value={doc}
+          onChange={(e) => setDoc(e.target.value)}
+          aria-label={ar ? "الوثيقة" : "Document"}
+          className="ast-focus h-9 rounded-full px-2 text-[12px]"
+          style={fieldStyle}
+        >
           <option value="all">{ar ? "كل الوثائق" : "All documents"}</option>
           {docs.map((d) => (
             <option key={d} value={d}>
@@ -521,16 +610,32 @@ export function PolicyAdministrationPanel() {
       {loading && (
         <div role="status" aria-label={ar ? "جارٍ التحميل" : "Loading"} className="space-y-2">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="h-16 animate-pulse rounded-[12px]" style={{ background: "var(--surface-1)" }} />
+            <div
+              key={i}
+              className="h-16 animate-pulse rounded-[12px]"
+              style={{ background: "var(--surface-1)" }}
+            />
           ))}
         </div>
       )}
 
       {!loading && error && (
-        <div className="flex items-center gap-2 rounded-[10px] p-3 text-[12px]" style={{ background: "var(--surface-1)", border: "1px solid var(--status-friction)" }}>
-          <AlertTriangle className="h-4 w-4" strokeWidth={1.75} style={{ color: "var(--status-friction)" }} />
+        <div
+          className="flex items-center gap-2 rounded-[10px] p-3 text-[12px]"
+          style={{ background: "var(--surface-1)", border: "1px solid var(--status-friction)" }}
+        >
+          <AlertTriangle
+            className="h-4 w-4"
+            strokeWidth={1.75}
+            style={{ color: "var(--status-friction)" }}
+          />
           <span className="flex-1">{error}</span>
-          <button type="button" onClick={() => void load()} className="ast-focus h-8 rounded-full px-3 text-[11px] font-semibold" style={{ border: "1px solid var(--border)" }}>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="ast-focus h-8 rounded-full px-3 text-[11px] font-semibold"
+            style={{ border: "1px solid var(--border)" }}
+          >
             {ar ? "إعادة" : "Retry"}
           </button>
         </div>
@@ -539,8 +644,15 @@ export function PolicyAdministrationPanel() {
       {!loading && !error && data && (
         <>
           {filtered.length === 0 ? (
-            <div className="rounded-[12px] p-10 text-center" style={{ border: "1px dashed var(--border)" }}>
-              <FileText className="mx-auto h-6 w-6" strokeWidth={1.5} style={{ color: "var(--brand-400)" }} />
+            <div
+              className="rounded-[12px] p-10 text-center"
+              style={{ border: "1px dashed var(--border)" }}
+            >
+              <FileText
+                className="mx-auto h-6 w-6"
+                strokeWidth={1.5}
+                style={{ color: "var(--brand-400)" }}
+              />
               <p className="mt-2 text-[13px]" style={{ color: "var(--text-hi)" }}>
                 {ar ? "لا وثائق تطابق هذا البحث" : "No documents match this search"}
               </p>
@@ -565,46 +677,98 @@ export function PolicyAdministrationPanel() {
                       aria-expanded={isOpen}
                       className="ast-focus flex w-full items-start gap-3 p-3 text-start"
                     >
-                      <span className="mt-0.5 shrink-0" style={{ color: p.chunk.lang === "ar" ? "var(--accent-500)" : "var(--brand-400)" }} aria-hidden="true">
-                        {p.chunk.lang === "ar" ? <Languages className="h-4 w-4" strokeWidth={1.75} /> : <FileText className="h-4 w-4" strokeWidth={1.75} />}
+                      <span
+                        className="mt-0.5 shrink-0"
+                        style={{
+                          color: p.chunk.lang === "ar" ? "var(--accent-500)" : "var(--brand-400)",
+                        }}
+                        aria-hidden="true"
+                      >
+                        {p.chunk.lang === "ar" ? (
+                          <Languages className="h-4 w-4" strokeWidth={1.75} />
+                        ) : (
+                          <FileText className="h-4 w-4" strokeWidth={1.75} />
+                        )}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[12px] font-semibold" style={{ color: "var(--text-hi)" }}>
+                          <span
+                            className="text-[12px] font-semibold"
+                            style={{ color: "var(--text-hi)" }}
+                          >
                             {p.chunk.title}
                           </span>
-                          <span className="rounded-full px-1.5 py-0.5 text-[9px] font-medium" style={{ color: meta.color, background: `color-mix(in srgb, ${meta.color} 12%, transparent)`, border: `1px solid color-mix(in srgb, ${meta.color} 30%, transparent)` }}>
+                          <span
+                            className="rounded-full px-1.5 py-0.5 text-[9px] font-medium"
+                            style={{
+                              color: meta.color,
+                              background: `color-mix(in srgb, ${meta.color} 12%, transparent)`,
+                              border: `1px solid color-mix(in srgb, ${meta.color} 30%, transparent)`,
+                            }}
+                          >
                             {ar ? meta.labelAr : meta.label}
                           </span>
-                          <span className="rounded-full px-1.5 py-0.5 text-[9px] font-medium" style={{ color: wmeta.color, background: `color-mix(in srgb, ${wmeta.color} 10%, transparent)` }}>
+                          <span
+                            className="rounded-full px-1.5 py-0.5 text-[9px] font-medium"
+                            style={{
+                              color: wmeta.color,
+                              background: `color-mix(in srgb, ${wmeta.color} 10%, transparent)`,
+                            }}
+                          >
                             {ar ? wmeta.labelAr : wmeta.label}
                           </span>
                           {!sibling && (
-                            <span className="rounded-full px-1.5 py-0.5 text-[9px]" style={{ color: "var(--status-watch)", border: "1px solid color-mix(in srgb, var(--status-watch) 30%, transparent)" }}>
+                            <span
+                              className="rounded-full px-1.5 py-0.5 text-[9px]"
+                              style={{
+                                color: "var(--status-watch)",
+                                border:
+                                  "1px solid color-mix(in srgb, var(--status-watch) 30%, transparent)",
+                              }}
+                            >
                               {ar ? "بلا نظير" : "unpaired"}
                             </span>
                           )}
                         </span>
-                        <span className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px]" style={{ color: "var(--text-lo)" }}>
+                        <span
+                          className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px]"
+                          style={{ color: "var(--text-lo)" }}
+                        >
                           <span className="font-mono">{p.chunk.id}</span>
-                          <span>{p.chunk.docSlug} · {p.chunk.section}</span>
+                          <span>
+                            {p.chunk.docSlug} · {p.chunk.section}
+                          </span>
                           <span className="tabular">
                             {day(p.chunk.effectiveDate)} → {day(p.chunk.reviewDate)}
                           </span>
                           <span>{p.chunk.lang.toUpperCase()}</span>
-                          <span>{ar ? "المالك" : "owner"}: {p.ownerId}</span>
+                          <span>
+                            {ar ? "المالك" : "owner"}: {p.ownerId}
+                          </span>
                         </span>
                       </span>
-                      <ChevronDown className={`mt-1 h-4 w-4 shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`} strokeWidth={1.75} style={{ color: "var(--text-lo)" }} />
+                      <ChevronDown
+                        className={`mt-1 h-4 w-4 shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
+                        strokeWidth={1.75}
+                        style={{ color: "var(--text-lo)" }}
+                      />
                     </button>
 
                     {isOpen && (
-                      <div className="border-t p-3 text-[11px]" style={{ borderColor: "var(--border-soft)", color: "var(--text-mid)" }}>
+                      <div
+                        className="border-t p-3 text-[11px]"
+                        style={{ borderColor: "var(--border-soft)", color: "var(--text-mid)" }}
+                      >
                         <p className="whitespace-pre-wrap" style={{ color: "var(--text-mid)" }}>
                           {p.chunk.text}
                         </p>
                         <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center gap-1" style={{ color: sibling ? "var(--status-steady)" : "var(--status-watch)" }}>
+                          <span
+                            className="inline-flex items-center gap-1"
+                            style={{
+                              color: sibling ? "var(--status-steady)" : "var(--status-watch)",
+                            }}
+                          >
                             <Languages className="h-3 w-3" strokeWidth={1.75} />
                             {sibling
                               ? `${ar ? "النظير" : "pair"}: ${sibling.chunk.lang.toUpperCase()} · ${ar ? STATUS_META[sibling.status].labelAr : STATUS_META[sibling.status].label}`
@@ -614,16 +778,24 @@ export function PolicyAdministrationPanel() {
                           </span>
                           <span style={{ color: "var(--text-lo)" }}>
                             {ar ? "المؤلف" : "author"}: {p.authorId}
-                            {p.approverId ? ` · ${ar ? "المعتمد" : "approver"}: ${p.approverId}` : ""}
+                            {p.approverId
+                              ? ` · ${ar ? "المعتمد" : "approver"}: ${p.approverId}`
+                              : ""}
                           </span>
                         </div>
 
                         {p.history.length > 0 && (
-                          <ol className="mt-2 space-y-0.5 border-s-2 ps-2" style={{ borderColor: "var(--border)" }}>
+                          <ol
+                            className="mt-2 space-y-0.5 border-s-2 ps-2"
+                            style={{ borderColor: "var(--border)" }}
+                          >
                             {p.history.map((h, i) => (
                               <li key={`${h.at}-${i}`}>
-                                <span className="tabular" style={{ color: "var(--text-lo)" }}>{new Date(h.at).toLocaleString()}</span>{" "}
-                                <span style={{ color: "var(--text-hi)" }}>{h.actor}</span> {h.action} · {h.detail}
+                                <span className="tabular" style={{ color: "var(--text-lo)" }}>
+                                  {new Date(h.at).toLocaleString()}
+                                </span>{" "}
+                                <span style={{ color: "var(--text-hi)" }}>{h.actor}</span>{" "}
+                                {h.action} · {h.detail}
                               </li>
                             ))}
                           </ol>
@@ -633,25 +805,68 @@ export function PolicyAdministrationPanel() {
                           {registered ? (
                             <>
                               {p.status === "draft" && (
-                                <ActionButton busy={busy === `${p.chunk.id}:submit`} onClick={() => void act(p.chunk.id, "submit")} label={ar ? "إرسال للمراجعة" : "Submit for review"} />
+                                <ActionButton
+                                  busy={busy === `${p.chunk.id}:submit`}
+                                  onClick={() => void act(p.chunk.id, "submit")}
+                                  label={ar ? "إرسال للمراجعة" : "Submit for review"}
+                                />
                               )}
                               {p.status === "in_review" && (
                                 <>
-                                  <ActionButton busy={busy === `${p.chunk.id}:approve`} onClick={() => void act(p.chunk.id, "approve")} label={ar ? "اعتماد" : "Approve"} tone="var(--brand-400)" />
-                                  <ActionButton busy={busy === `${p.chunk.id}:reject`} onClick={() => void act(p.chunk.id, "reject", ar ? "مرفوض من مركز العمليات" : "rejected from Operations workspace")} label={ar ? "رفض" : "Reject"} tone="var(--status-friction)" />
+                                  <ActionButton
+                                    busy={busy === `${p.chunk.id}:approve`}
+                                    onClick={() => void act(p.chunk.id, "approve")}
+                                    label={ar ? "اعتماد" : "Approve"}
+                                    tone="var(--brand-400)"
+                                  />
+                                  <ActionButton
+                                    busy={busy === `${p.chunk.id}:reject`}
+                                    onClick={() =>
+                                      void act(
+                                        p.chunk.id,
+                                        "reject",
+                                        ar
+                                          ? "مرفوض من مركز العمليات"
+                                          : "rejected from Operations workspace",
+                                      )
+                                    }
+                                    label={ar ? "رفض" : "Reject"}
+                                    tone="var(--status-friction)"
+                                  />
                                 </>
                               )}
                               {p.status === "approved" && (
-                                <ActionButton busy={busy === `${p.chunk.id}:publish`} onClick={() => void act(p.chunk.id, "publish")} label={ar ? "نشر" : "Publish"} solid />
+                                <ActionButton
+                                  busy={busy === `${p.chunk.id}:publish`}
+                                  onClick={() => void act(p.chunk.id, "publish")}
+                                  label={ar ? "نشر" : "Publish"}
+                                  solid
+                                />
                               )}
                               {p.status === "published" && (
-                                <ActionButton busy={busy === `${p.chunk.id}:retire`} onClick={() => void act(p.chunk.id, "retire", ar ? "انتهت صلاحيتها" : "review date reached")} label={ar ? "سحب" : "Retire"} tone="var(--status-watch)" />
+                                <ActionButton
+                                  busy={busy === `${p.chunk.id}:retire`}
+                                  onClick={() =>
+                                    void act(
+                                      p.chunk.id,
+                                      "retire",
+                                      ar ? "انتهت صلاحيتها" : "review date reached",
+                                    )
+                                  }
+                                  label={ar ? "سحب" : "Retire"}
+                                  tone="var(--status-watch)"
+                                />
                               )}
                             </>
                           ) : (
-                            <span className="inline-flex items-center gap-1" style={{ color: "var(--text-lo)" }}>
+                            <span
+                              className="inline-flex items-center gap-1"
+                              style={{ color: "var(--text-lo)" }}
+                            >
                               <Lock className="h-3 w-3" strokeWidth={1.75} />
-                              {ar ? "قطعة مشحونة من الحزمة — أنشئ إصداراً لإدارتها" : "Seeded pack chunk — version it to administer it"}
+                              {ar
+                                ? "قطعة مشحونة من الحزمة — أنشئ إصداراً لإدارتها"
+                                : "Seeded pack chunk — version it to administer it"}
                             </span>
                           )}
                           <button
@@ -670,27 +885,42 @@ export function PolicyAdministrationPanel() {
                             className="ast-focus inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50"
                             style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
                           >
-                            {test?.loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <FlaskConical className="h-3 w-3" strokeWidth={1.75} />}
+                            {test?.loading ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <FlaskConical className="h-3 w-3" strokeWidth={1.75} />
+                            )}
                             {ar ? "اختبر الاسترجاع" : "Test retrieval"}
                           </button>
                         </div>
 
                         {test && !test.loading && (
-                          <div className="mt-2 rounded-md p-2" style={{ background: "var(--surface-0)" }}>
+                          <div
+                            className="mt-2 rounded-md p-2"
+                            style={{ background: "var(--surface-0)" }}
+                          >
                             <div className="flex flex-wrap items-center gap-2">
                               <span style={{ color: "var(--text-lo)" }}>
-                                {ar ? "الاستعلام" : "query"}: <span className="font-mono">{test.query}</span>
+                                {ar ? "الاستعلام" : "query"}:{" "}
+                                <span className="font-mono">{test.query}</span>
                               </span>
                               {test.error ? (
-                                <span style={{ color: "var(--status-friction)" }}>{test.error}</span>
+                                <span style={{ color: "var(--status-friction)" }}>
+                                  {test.error}
+                                </span>
                               ) : test.includesSelf ? (
-                                <span className="inline-flex items-center gap-1" style={{ color: "var(--status-steady)" }}>
+                                <span
+                                  className="inline-flex items-center gap-1"
+                                  style={{ color: "var(--status-steady)" }}
+                                >
                                   <Check className="h-3 w-3" strokeWidth={2} />
                                   {ar ? "هذه القطعة في النتائج" : "this chunk is in the results"}
                                 </span>
                               ) : (
                                 <span style={{ color: "var(--status-watch)" }}>
-                                  {ar ? "هذه القطعة ليست في أعلى النتائج" : "this chunk is not in the top results"}
+                                  {ar
+                                    ? "هذه القطعة ليست في أعلى النتائج"
+                                    : "this chunk is not in the top results"}
                                 </span>
                               )}
                             </div>
@@ -698,7 +928,17 @@ export function PolicyAdministrationPanel() {
                               <ul className="mt-1 space-y-0.5">
                                 {test.hits.map((h) => (
                                   <li key={h.chunkId} className="flex gap-2">
-                                    <span className="font-mono" style={{ color: h.chunkId === p.chunk.id ? "var(--brand-400)" : "var(--text-lo)" }}>{h.chunkId}</span>
+                                    <span
+                                      className="font-mono"
+                                      style={{
+                                        color:
+                                          h.chunkId === p.chunk.id
+                                            ? "var(--brand-400)"
+                                            : "var(--text-lo)",
+                                      }}
+                                    >
+                                      {h.chunkId}
+                                    </span>
                                     <span className="truncate">{h.section}</span>
                                     <span className="ms-auto tabular">{h.score}</span>
                                   </li>
