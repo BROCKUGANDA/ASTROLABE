@@ -46,8 +46,12 @@ describe("identifier binding", () => {
   test("two systems may use the same id string for different things", () => {
     // "EMP-9" in the HRIS and "EMP-9" in the ITSM are not the same record, so
     // the binding is keyed on the system as well as the id.
-    expect(bindExternalId({ canonicalId: "ast-1", system: "hris", externalId: "EMP-9" }).ok).toBe(true);
-    expect(bindExternalId({ canonicalId: "ast-2", system: "itsm", externalId: "EMP-9" }).ok).toBe(true);
+    expect(bindExternalId({ canonicalId: "ast-1", system: "hris", externalId: "EMP-9" }).ok).toBe(
+      true,
+    );
+    expect(bindExternalId({ canonicalId: "ast-2", system: "itsm", externalId: "EMP-9" }).ok).toBe(
+      true,
+    );
     expect(resolveExternalId("hris", "EMP-9")).toBe("ast-1");
     expect(resolveExternalId("itsm", "EMP-9")).toBe("ast-2");
   });
@@ -118,12 +122,11 @@ describe("source-of-truth resolution", () => {
   });
 
   test("a field that is not in the contract is kept but flagged for mapping review", () => {
-    const outcome = resolveField(
-      "employee",
-      "salary",
-      null,
-      { value: 1, system: "hris", observedAt: "2026-01-01T00:00:00Z" },
-    );
+    const outcome = resolveField("employee", "salary", null, {
+      value: 1,
+      system: "hris",
+      observedAt: "2026-01-01T00:00:00Z",
+    });
     expect(outcome.value).toBe(1);
     expect(outcome.refused[0].reason).toContain("mapping review");
   });
@@ -146,7 +149,13 @@ describe("mapping an upstream payload", () => {
 
   test("a payload becomes a canonical record with an external reference", () => {
     const result = mapToCanonical(mapping, {
-      worker: { id: "EMP-9", name: "A Person", title: "Engineer", unit: { id: "OU-1" }, site: "Dubai" },
+      worker: {
+        id: "EMP-9",
+        name: "A Person",
+        title: "Engineer",
+        unit: { id: "OU-1" },
+        site: "Dubai",
+      },
     });
     expect(result.ok).toBe(true);
     expect(result.record?.canonicalId).not.toBe("EMP-9");

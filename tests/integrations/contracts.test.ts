@@ -26,9 +26,7 @@ describe("the field registry", () => {
   test("every kind carries a canonical id, and the kinds that came from somewhere carry a source", () => {
     // A record that arrived from a system must say which system, so it can
     // be reconciled. A notification ASTROLABE wrote itself has no upstream.
-    const fromSomewhere = KINDS.filter(
-      (k) => k !== "notification" && k !== "integration_event",
-    );
+    const fromSomewhere = KINDS.filter((k) => k !== "notification" && k !== "integration_event");
     for (const kind of KINDS) {
       const fields = FIELD_OWNERSHIP[kind].map((f) => f.field);
       // An event is identified by its event id; every other kind by its
@@ -84,7 +82,12 @@ describe("admission", () => {
   const valid = {
     canonicalId: "ast-0000001-p",
     externalRefs: [
-      { system: "hris", externalId: "EMP-1", sourceOfTruth: true, observedAt: "2026-01-01T00:00:00Z" },
+      {
+        system: "hris",
+        externalId: "EMP-1",
+        sourceOfTruth: true,
+        observedAt: "2026-01-01T00:00:00Z",
+      },
     ],
     classification: "confidential",
     fields: {

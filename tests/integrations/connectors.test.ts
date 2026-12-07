@@ -111,7 +111,13 @@ describe("the lifecycle", () => {
 
   test("a connector with a secret reference but no secret is disabled, never open", async () => {
     const connector = fakeConnector({ secretEnv: "ASTROLABE_TEST_SECRET_MISSING" });
-    registerConnector(connector, { auth: { scheme: "api_key", secretEnv: "ASTROLABE_TEST_SECRET_MISSING", headerName: "x-api-key" } });
+    registerConnector(connector, {
+      auth: {
+        scheme: "api_key",
+        secretEnv: "ASTROLABE_TEST_SECRET_MISSING",
+        headerName: "x-api-key",
+      },
+    });
     const status = listConnectors().find((c) => c.id === connector.id);
     expect(status?.secretConfigured).toBe(false);
     expect(status?.enabled).toBe(false);
@@ -133,7 +139,10 @@ describe("configuration", () => {
     expect(missing.ok).toBe(false);
     expect(missing.issues.some((i) => i.field === "baseUrl")).toBe(true);
 
-    const wrongType = validateConnectorConfig(connector.id, { baseUrl: "https://x", timeoutMs: "10s" });
+    const wrongType = validateConnectorConfig(connector.id, {
+      baseUrl: "https://x",
+      timeoutMs: "10s",
+    });
     expect(wrongType.ok).toBe(false);
     expect(wrongType.issues.some((i) => i.field === "timeoutMs")).toBe(true);
 

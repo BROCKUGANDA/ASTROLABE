@@ -147,14 +147,11 @@ export function IntegrationControlCentre() {
       setError(null);
       setNotice(null);
       try {
-        const result = await fetchJson<Record<string, unknown>>(
-          `/api/v1/admin/connectors/${id}`,
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action, ...(body ?? {}) }),
-          },
-        );
+        const result = await fetchJson<Record<string, unknown>>(`/api/v1/admin/connectors/${id}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action, ...(body ?? {}) }),
+        });
         setNotice(
           typeof result.skippedReason === "string"
             ? `${id}: ${result.skippedReason}`
@@ -295,12 +292,7 @@ export function IntegrationControlCentre() {
       )}
 
       {!loading && tab === "connections" && (
-        <Connections
-          connectors={connectors}
-          busy={busy}
-          ar={ar}
-          onAction={act}
-        />
+        <Connections connectors={connectors} busy={busy} ar={ar} onAction={act} />
       )}
 
       {!loading && tab === "capabilities" && (
@@ -428,9 +420,7 @@ function Connections({
                 </dd>
               </div>
               <div>
-                <dt className="uppercase tracking-[0.12em]">
-                  {ar ? "سر" : "secret"}
-                </dt>
+                <dt className="uppercase tracking-[0.12em]">{ar ? "سر" : "secret"}</dt>
                 <dd className="mt-0.5 flex items-center gap-1" style={{ color: "var(--text-mid)" }}>
                   <KeyRound className="h-3 w-3" strokeWidth={1.75} />
                   {c.secretEnv ? (
@@ -440,39 +430,33 @@ function Connections({
                         <Badge tone="friction">{ar ? "غير مضبوط" : "unset"}</Badge>
                       )}
                     </>
+                  ) : ar ? (
+                    "لا شيء"
                   ) : (
-                    ar ? "لا شيء" : "none"
+                    "none"
                   )}
                 </dd>
               </div>
               <div>
-                <dt className="uppercase tracking-[0.12em]">
-                  {ar ? "المزامنة" : "sync"}
-                </dt>
+                <dt className="uppercase tracking-[0.12em]">{ar ? "المزامنة" : "sync"}</dt>
                 <dd className="mt-0.5" style={{ color: "var(--text-mid)" }}>
                   {c.sync.mode} · {c.sync.intervalMinutes}m
                 </dd>
               </div>
               <div>
-                <dt className="uppercase tracking-[0.12em]">
-                  {ar ? "المؤشر" : "cursor"}
-                </dt>
+                <dt className="uppercase tracking-[0.12em]">{ar ? "المؤشر" : "cursor"}</dt>
                 <dd className="mt-0.5 truncate font-mono" style={{ color: "var(--text-mid)" }}>
                   {c.sync.cursor ?? "—"}
                 </dd>
               </div>
               <div>
-                <dt className="uppercase tracking-[0.12em]">
-                  {ar ? "حدّ الماء" : "watermark"}
-                </dt>
+                <dt className="uppercase tracking-[0.12em]">{ar ? "حدّ الماء" : "watermark"}</dt>
                 <dd className="mt-0.5 truncate font-mono" style={{ color: "var(--text-mid)" }}>
                   {c.sync.watermark ?? "—"}
                 </dd>
               </div>
               <div>
-                <dt className="uppercase tracking-[0.12em]">
-                  {ar ? "آخر مزامنة" : "last sync"}
-                </dt>
+                <dt className="uppercase tracking-[0.12em]">{ar ? "آخر مزامنة" : "last sync"}</dt>
                 <dd className="mt-0.5" style={{ color: "var(--text-mid)" }}>
                   {c.lastSyncAt ? new Date(c.lastSyncAt).toLocaleString() : "—"}
                 </dd>
@@ -631,10 +615,17 @@ function Capabilities({
           {capabilities.map((cap) => (
             <section key={cap.id} className="ast-card p-4">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-mono text-[12px] font-semibold" style={{ color: "var(--text-hi)" }}>
+                <h3
+                  className="font-mono text-[12px] font-semibold"
+                  style={{ color: "var(--text-hi)" }}
+                >
                   {cap.id}
                 </h3>
-                <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+                <ShieldCheck
+                  className="h-3.5 w-3.5"
+                  strokeWidth={1.75}
+                  style={{ color: "var(--brand-400)" }}
+                />
               </div>
               <p className="mt-1 text-[12px]" style={{ color: "var(--text-mid)" }}>
                 {cap.description}
@@ -645,7 +636,8 @@ function Capabilities({
                   const simulated = connector?.mode !== "live";
                   return (
                     <Badge key={o.connectorId} tone={simulated ? "brass" : "steady"}>
-                      {o.connectorId} · {o.read && o.write ? "read/write" : o.read ? "read" : "write"}
+                      {o.connectorId} ·{" "}
+                      {o.read && o.write ? "read/write" : o.read ? "read" : "write"}
                       {simulated ? ` · ${ar ? "محاكاة" : "simulated"}` : ""}
                     </Badge>
                   );
@@ -687,7 +679,10 @@ function Contracts({ contracts, ar }: { contracts: ContractKind[]; ar: boolean }
             aria-expanded={open === c.kind}
             className="ast-focus flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
           >
-            <span className="font-mono text-[12px] font-semibold" style={{ color: "var(--text-hi)" }}>
+            <span
+              className="font-mono text-[12px] font-semibold"
+              style={{ color: "var(--text-hi)" }}
+            >
               {c.kind}
             </span>
             <span className="text-[11px]" style={{ color: "var(--text-lo)" }}>
@@ -723,7 +718,10 @@ function Contracts({ contracts, ar }: { contracts: ContractKind[]; ar: boolean }
                   {c.fields.map((f) => (
                     <tr
                       key={f.field}
-                      style={{ borderTop: "1px solid var(--border-soft)", color: "var(--text-mid)" }}
+                      style={{
+                        borderTop: "1px solid var(--border-soft)",
+                        color: "var(--text-mid)",
+                      }}
                     >
                       <td className="py-1.5 pr-3 font-mono" style={{ color: "var(--text-hi)" }}>
                         {f.field}
@@ -798,7 +796,11 @@ function MappingEditor({
       setExternalIdPath(mapping.externalIdPath);
       setExternalSystem(mapping.externalSystem);
       setRules(
-        mapping.rules.map((r) => ({ field: r.field, from: r.from, constant: r.constant as string | undefined })),
+        mapping.rules.map((r) => ({
+          field: r.field,
+          from: r.from,
+          constant: r.constant as string | undefined,
+        })),
       );
     } else {
       setRules([]);
@@ -836,7 +838,10 @@ function MappingEditor({
     setPreview(null);
   };
 
-  const updateRule = (index: number, patch: Partial<{ field: string; from: string; constant: string }>) => {
+  const updateRule = (
+    index: number,
+    patch: Partial<{ field: string; from: string; constant: string }>,
+  ) => {
     setRules((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch } : r)));
     setPreview(null);
   };
@@ -894,11 +899,7 @@ function MappingEditor({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ action: "validate_mapping", mapping }),
       });
-      setIssues(
-        result.ok
-          ? []
-          : result.issues.map((i) => `${i.field}: ${i.detail}`),
-      );
+      setIssues(result.ok ? [] : result.issues.map((i) => `${i.field}: ${i.detail}`));
       if (result.ok) setPreview(null);
     } catch (err) {
       setIssues([err instanceof Error ? err.message : String(err)]);
@@ -1214,7 +1215,15 @@ function EventMonitorView({ monitor, ar }: { monitor: EventMonitor | null; ar: b
                 className="flex flex-wrap items-center gap-2 text-[11px]"
                 style={{ borderTop: "1px solid var(--border-soft)", paddingTop: "0.4rem" }}
               >
-                <Badge tone={e.state === "published" ? "steady" : e.state === "dead_letter" ? "friction" : "watch"}>
+                <Badge
+                  tone={
+                    e.state === "published"
+                      ? "steady"
+                      : e.state === "dead_letter"
+                        ? "friction"
+                        : "watch"
+                  }
+                >
                   {e.state}
                 </Badge>
                 <span className="font-mono" style={{ color: "var(--text-hi)" }}>

@@ -474,9 +474,10 @@ export interface MappingIssue {
  * leave a required field unaccounted for. Both mistakes are caught here,
  * before any upstream data is admitted.
  */
-export function validateMapping(
-  mapping: ConnectorMapping,
-): { ok: boolean; issues: MappingIssue[] } {
+export function validateMapping(mapping: ConnectorMapping): {
+  ok: boolean;
+  issues: MappingIssue[];
+} {
   const issues: MappingIssue[] = [];
   const contract = FIELD_OWNERSHIP[mapping.kind];
   if (!contract) {
@@ -507,7 +508,11 @@ export function validateMapping(
     }
   }
   for (const spec of contract) {
-    if (spec.required && !mapped.has(spec.field) && !["canonicalId", "externalRefs"].includes(spec.field)) {
+    if (
+      spec.required &&
+      !mapped.has(spec.field) &&
+      !["canonicalId", "externalRefs"].includes(spec.field)
+    ) {
       issues.push({
         field: spec.field,
         detail: "required by the contract, so the mapping must place it",
@@ -529,7 +534,11 @@ export function setConnectorMapping(
 ): { ok: boolean; issues: MappingIssue[]; manifest: ConnectorManifest | null } {
   const manifest = manifests.get(id);
   if (!manifest) {
-    return { ok: false, issues: [{ field: "connector", detail: `unknown connector ${id}` }], manifest: null };
+    return {
+      ok: false,
+      issues: [{ field: "connector", detail: `unknown connector ${id}` }],
+      manifest: null,
+    };
   }
   const validation = validateMapping(mapping);
   if (!validation.ok) return { ok: false, issues: validation.issues, manifest: null };

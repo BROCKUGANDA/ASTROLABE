@@ -644,12 +644,7 @@ export interface CanonicalRecord {
 
 export interface ValidationIssue {
   field: string;
-  code:
-    | "required"
-    | "type"
-    | "classification"
-    | "unknown_field"
-    | "external_refs";
+  code: "required" | "type" | "classification" | "unknown_field" | "external_refs";
   detail: string;
 }
 
@@ -800,9 +795,6 @@ export function contractClassification(kind: CanonicalKind): Classification {
  * registry has no owner — which is how a mapping that invents a field is
  * caught.
  */
-export function fieldOwner(
-  kind: CanonicalKind,
-  field: string,
-): FieldOwnership | null {
+export function fieldOwner(kind: CanonicalKind, field: string): FieldOwnership | null {
   return FIELD_OWNERSHIP[kind].find((f) => f.field === field) ?? null;
 }
