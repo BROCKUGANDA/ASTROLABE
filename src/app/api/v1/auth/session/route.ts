@@ -15,6 +15,7 @@ import { success, error } from "@/lib/api/envelope";
 import { SESSION_COOKIE, newSession, signSession } from "@/lib/privacy/access";
 import { appendAudit } from "@/lib/privacy/audit";
 import { isRevoked, revokeSessionsFor } from "@/lib/privacy/session-store";
+import { issueInstant } from "@/lib/privacy/access";
 import { readSession } from "@/lib/privacy/guard";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +43,11 @@ export async function POST(req: NextRequest) {
     maxAge: 0,
   });
   if (session) {
-    if (scope === "all") revokeSessionsFor(session.sub);
+    // The boundary is the sign-out instant itself, taken from the same issue
+    // clock that minted the sessions: everything this identity holds that was
+    // minted before now is refused, and the next sign-in — minted after now —
+    // is honoured.
+    if (scope === "all") revokeSessionsFor(session.sub, issueInstant());
     appendAudit({
       actor: session.sub,
       actorRole: session.role,

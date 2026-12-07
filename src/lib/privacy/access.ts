@@ -22,6 +22,17 @@ export interface Session {
   role: ActorRole;
   name: string;
   issuedAt: number;
+  /**
+   * The issue instant in milliseconds.
+   *
+   * `issuedAt` is whole seconds, which is too coarse to order two sessions
+   * minted in the same second — and signing out has to order them against the
+   * sign-out itself. With seconds only, "sign out everywhere" either lets a
+   * session minted in the same second survive, or refuses the very next
+   * sign-in the person makes. Milliseconds make the boundary exact: a session
+   * minted before the sign-out is refused, one minted after it is honoured.
+   */
+  issuedAtMs?: number;
   expiresAt: number;
   /** When this session last re-authenticated; sensitive actions check it. */
   reauthAt: number;
@@ -31,6 +42,28 @@ export interface Session {
 
 export const SESSION_COOKIE = "astrolabe_session";
 export const SESSION_MAX_AGE_SECONDS = 12 * 3600;
+
+/**
+ * A strictly increasing issue clock.
+ *
+ * Two sessions can be minted inside the same millisecond, and the order
+ * between them matters: signing out has to be able to say which sessions came
+ * before it and which came after. A wall clock cannot answer that when the
+ * clock does not move, so this one never repeats a value — the next issue is
+ * always at least one millisecond after the last.
+ *
+ * It is per process, which is the right scope for a deployment that runs one
+ * server; a multi-instance deployment would need a shared sequence to keep the
+ * ordering across instances.
+ */
+let lastIssuedMs = 0;
+
+/** The next issue instant: strictly later than every instant issued before. */
+export function issueInstant(): number {
+  const now = Date.now();
+  lastIssuedMs = now > lastIssuedMs ? now : lastIssuedMs + 1;
+  return lastIssuedMs;
+}
 
 const encoder = new TextEncoder();
 
@@ -125,12 +158,15 @@ export function newSession(input: {
   scope?: string[];
   now?: number;
 }): Session {
-  const now = input.now ?? Date.now();
+  // An explicit `now` is for tests that need to place a session in the past;
+  // otherwise the session takes the next instant from the issue clock.
+  const now = input.now ?? issueInstant();
   return {
     sub: input.sub,
     role: input.role,
     name: input.name,
     issuedAt: Math.floor(now / 1000),
+    issuedAtMs: now,
     expiresAt: Math.floor(now / 1000) + SESSION_MAX_AGE_SECONDS,
     reauthAt: Math.floor(now / 1000),
     scope: input.scope ?? [],
