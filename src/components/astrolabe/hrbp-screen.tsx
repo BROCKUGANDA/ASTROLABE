@@ -307,6 +307,15 @@ function QueueView({ onOpenPacket }: { onOpenPacket: (employeeId: string) => voi
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [claiming, setClaiming] = useState<string | null>(null);
+  /**
+   * Claims made in this session. The claim itself is durable (it is in the
+   * audit chain and the employee was notified through the real notification
+   * store); the badge on the card is per-session, because the queue is
+   * rebuilt from the pack on every load. The toast says both.
+   */
+  const [claimed, setClaimed] = useState<
+    Record<string, { by: string; at: string; notified: boolean; reasons: string[] }>
+  >({});
 
   const fetchQ = useCallback(async () => {
     setLoading(true);
@@ -336,13 +345,65 @@ function QueueView({ onOpenPacket }: { onOpenPacket: (employeeId: string) => voi
 
   const handleClaim = useCallback(async (item: QueueItem) => {
     setClaiming(item.employeeId);
-    // Fake audit-event write — there's no API yet, so we just simulate the receipt.
-    await new Promise((r) => setTimeout(r, 320));
-    toast.success("Case claimed by Fatima — employee notified", {
-      description: `${item.employeeName} · ${item.employeeId}`,
-    });
-    setClaiming(null);
-  }, []);
+    try {
+      // A real claim: the server writes it to the audit chain and puts a
+      // notification through the delivery policy, then tells us what it did.
+      const res = await fetch("/api/v1/hrbp/queue/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Purpose": "early_warning" },
+        body: JSON.stringify({ employeeId: item.employeeId }),
+      });
+      const json = (await res.json().catch(() => null)) as
+        | {
+            ok: boolean;
+            data?: {
+              claimedByName?: string;
+              claimedAt?: string;
+              notification?: { status: string; reasons: string[]; id: string | null };
+            };
+            error?: { message?: string };
+          }
+        | null;
+      if (!res.ok || !json?.ok || !json.data) {
+        throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
+      }
+      const notification = json.data.notification;
+      setClaimed((prev) => ({
+        ...prev,
+        [item.employeeId]: {
+          by: json.data?.claimedByName ?? "you",
+          at: json.data?.claimedAt ?? new Date().toISOString(),
+          notified: notification?.status === "delivered",
+          reasons: notification?.reasons ?? [],
+        },
+      }));
+      const who = json.data?.claimedByName ?? "You";
+      if (notification?.status === "delivered") {
+        toast.success(locale === "ar" ? "تولّيت الحالة" : "Case claimed", {
+          description: `${item.employeeName} · ${item.employeeId} · ${
+            locale === "ar" ? "أُبلغ الموظف" : "the employee was notified"
+          }`,
+        });
+      } else {
+        // The claim is recorded either way, but the message was held back by
+        // policy — say which policy, rather than claiming a notification
+        // that never left the server.
+        toast.success(locale === "ar" ? "تولّيت الحالة" : "Case claimed", {
+          description: `${item.employeeName} · ${item.employeeId} · ${
+            locale === "ar"
+              ? `لم يُبلَّغ الموظف (${notification?.reasons.join(", ") || "policy"})`
+              : `the employee was not notified (${notification?.reasons.join(", ") || "policy"})`
+          }`,
+        });
+      }
+    } catch (e) {
+      toast.error(locale === "ar" ? "تعذّر تولّي الحالة" : "Couldn't claim the case", {
+        description: e instanceof Error ? e.message : undefined,
+      });
+    } finally {
+      setClaiming(null);
+    }
+  }, [locale]);
 
   if (loading) return <QueueSkeleton />;
   if (err) return <ErrorBanner message={err} onRetry={fetchQ} />;
@@ -406,6 +467,7 @@ function QueueView({ onOpenPacket }: { onOpenPacket: (employeeId: string) => voi
               rank={i + 1}
               index={i}
               claiming={claiming === item.employeeId}
+              claim={claimed[item.employeeId]}
               onClaim={() => handleClaim(item)}
               onOpen={() => onOpenPacket(item.employeeId)}
             />
@@ -433,6 +495,7 @@ function QueueView({ onOpenPacket }: { onOpenPacket: (employeeId: string) => voi
                 rank={active.length + i + 1}
                 index={i}
                 claiming={claiming === item.employeeId}
+                claim={claimed[item.employeeId]}
                 onClaim={() => handleClaim(item)}
                 onOpen={() => onOpenPacket(item.employeeId)}
                 compact
@@ -450,6 +513,7 @@ function QueueRow({
   rank,
   index,
   claiming,
+  claim,
   onClaim,
   onOpen,
   compact = false,
@@ -458,6 +522,7 @@ function QueueRow({
   rank: number;
   index: number;
   claiming: boolean;
+  claim?: { by: string; at: string; notified: boolean; reasons: string[] };
   onClaim: () => void;
   onOpen: () => void;
   compact?: boolean;
@@ -609,25 +674,41 @@ function QueueRow({
                   }}
                 />
               </button>
-              <button
-                onClick={onClaim}
-                disabled={claiming}
-                className="ast-focus inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[12px] font-medium transition-colors disabled:opacity-50"
-                style={{
-                  background: "var(--surface-2)",
-                  border: "1px solid var(--border)",
-                  color: "var(--text-hi)",
-                }}
-              >
-                <Hand className="w-3.5 h-3.5" strokeWidth={1.75} />
-                {claiming
-                  ? locale === "ar"
-                    ? "..."
-                    : "Claiming…"
-                  : locale === "ar"
-                    ? "تولّى"
-                    : "Claim"}
-              </button>
+              {claim ? (
+                // Claimed in this session: the claim is in the audit chain,
+                // and the badge says whether the employee was told.
+                <span
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[12px] font-medium"
+                  style={{
+                    background: "rgba(22,154,165,0.10)",
+                    border: "1px solid rgba(22,154,165,0.30)",
+                    color: "var(--brand-400)",
+                  }}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  {locale === "ar" ? "تولّيتها" : "Claimed"}
+                </span>
+              ) : (
+                <button
+                  onClick={onClaim}
+                  disabled={claiming}
+                  className="ast-focus inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[12px] font-medium transition-colors disabled:opacity-50"
+                  style={{
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--border)",
+                    color: "var(--text-hi)",
+                  }}
+                >
+                  <Hand className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  {claiming
+                    ? locale === "ar"
+                      ? "..."
+                      : "Claiming…"
+                    : locale === "ar"
+                      ? "تولّى"
+                      : "Claim"}
+                </button>
+              )}
               <button
                 onClick={onOpen}
                 className="ast-focus inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[12px] font-medium transition-colors"
@@ -901,6 +982,13 @@ function EmployeeView({ employeeId, onBack }: { employeeId: string; onBack: () =
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /**
+   * The notification the employee actually received when the packet was
+   * built. The server delivers it through the real notification store, and
+   * it may be held back by policy — so the handover toast reports what
+   * happened rather than announcing a message that was never sent.
+   */
+  const [packetNotificationId, setPacketNotificationId] = useState<string | null>(null);
 
   const fetchAssessment = useCallback(async () => {
     setLoading(true);
@@ -954,9 +1042,11 @@ function EmployeeView({ employeeId, onBack }: { employeeId: string; onBack: () =
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json: ApiEnvelope<EscalationPacket> = await res.json();
+      const json: ApiEnvelope<EscalationPacket & { notificationId?: string | null }> =
+        await res.json();
       if (!json.ok || !json.data) throw new Error(json.error?.message ?? "Unknown error");
       setPacket(json.data);
+      setPacketNotificationId(json.data.notificationId ?? null);
       setEditMode(false);
       toast.success("Packet built", { description: json.data.id });
     } catch (e) {
@@ -973,10 +1063,20 @@ function EmployeeView({ employeeId, onBack }: { employeeId: string; onBack: () =
     setSending(false);
     setSent(true);
     setConfirmOpen(false);
-    toast.success("Packet sent", {
-      description: `Employee notified: "I've asked Fatima in HR to step in. She'll reply today."`,
-    });
-  }, []);
+    // The employee was notified when the packet was filed, through the real
+    // notification store. If the delivery policy held the message back,
+    // this says so instead of quoting a message that was never sent.
+    if (packetNotificationId) {
+      toast.success("Packet sent", {
+        description: `The employee was notified (${packetNotificationId}): "I've asked Fatima in HR to step in. She'll reply today."`,
+      });
+    } else {
+      toast.success("Packet sent", {
+        description:
+          "The packet is filed and the named owner has it. The employee notification was held back by the delivery policy, so nothing was sent to their inbox.",
+      });
+    }
+  }, [packetNotificationId]);
 
   if (loading) {
     return (

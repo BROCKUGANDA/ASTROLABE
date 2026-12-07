@@ -53,6 +53,10 @@ function escalationPayload(stored: StoredEscalation, duplicate: boolean) {
     backupOwner: stored.packet.backupOwner ?? null,
     employeeNote: employeeVisibleNote(stored.packet.namedOwner.name),
     freeTextExcluded: stored.packet.consentStatement.freeTextExcluded,
+    // The notification the employee actually received, when the delivery
+    // policy let it through. Null means the policy held it back — the UI
+    // says which policy rather than claiming a message that was not sent.
+    notificationId: stored.notificationId,
     stored: true,
   };
 }

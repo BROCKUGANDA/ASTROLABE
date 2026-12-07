@@ -31,6 +31,7 @@ const profile = read("src/components/astrolabe/profile-screen.tsx");
 const manager = read("src/components/astrolabe/manager-screen.tsx");
 const serviceOwner = read("src/components/astrolabe/service-owner-screen.tsx");
 const digest = read("src/components/astrolabe/hrbp-digest-modal.tsx");
+const hrbp = read("src/components/astrolabe/hrbp-screen.tsx");
 const admin = read("src/components/astrolabe/admin-screen.tsx");
 const simulated = read("src/lib/ui/simulated.ts");
 
@@ -67,6 +68,20 @@ describe("no button that goes nowhere", () => {
       expect(surface).not.toMatch(/onClick=\{\(\) => \{\}\}/);
       expect(surface).not.toContain('href="#"');
     }
+  });
+});
+
+describe("the employee's own actions reach a real endpoint", () => {
+  test("the HRBP claim is a real call, and reports what it notified", () => {
+    expect(hrbp).toContain("/api/v1/hrbp/queue/claim");
+    // The old toast claimed a notification unconditionally.
+    expect(hrbp).not.toContain("Case claimed by Fatima — employee notified");
+    expect(hrbp).toContain("the employee was not notified");
+  });
+
+  test("the service owner's 'employee notified' is decided by the server", () => {
+    expect(serviceOwner).toContain("notification");
+    expect(serviceOwner).toContain("the employee was not notified");
   });
 });
 

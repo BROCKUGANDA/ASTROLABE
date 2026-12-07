@@ -130,6 +130,8 @@ Centre is about the wires that feed them.
 | Data contracts | The canonical field registry: for every canonical kind, each field's owner, precedence, classification, sync direction, permitted purposes and freshness | `GET /api/v1/admin/connectors/contracts` |
 | Field mapping | The mapping editor: pick a connector and a canonical kind, place each upstream path onto a contract field, validate the mapping, preview a sample payload through the real mapper, then save it | `POST /api/v1/admin/connectors/[id]` → `validate_mapping` / `preview_mapping` / `set_mapping` |
 | Event monitor | What the pipeline has admitted, what the outbox is holding, every dead letter with its reason, and which durable backend the outbox is written through to | `GET /api/v1/admin/connectors/events` |
+| Claim a case (HRBP) | Claim a queue case: written to the audit chain, and the employee is told through the real notification store. The response reports what happened — `delivered`, `suppressed` or `kill_switch` — and which parts are durable (the audit row) versus per-session (the badge on the card) | `POST /api/v1/hrbp/queue/claim` (`X-Purpose: early_warning`) |
+| Tell the employee about a request | Returning a request with a question, or resolving it, puts a real notification into the employee's inbox through the delivery policy, and the response carries the outcome so the console can state a fact instead of assuming one | `POST /api/v1/requests/[id]/transition` |
 
 Rules the surface enforces, so an operator does not have to remember them:
 

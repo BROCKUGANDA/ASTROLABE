@@ -30,6 +30,7 @@ import { recordRequestEvent, type RequestLifecycleKind } from "@/lib/requests/li
 import { guard } from "@/lib/privacy/guard";
 import { isAllowed } from "@/lib/privacy/access";
 import { appendAudit } from "@/lib/privacy/audit";
+import { deliverNotification } from "@/lib/notifications/store";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -198,11 +199,45 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     lawfulBasis: auth.session.role === "employee" ? "contract_necessary" : "legitimate_interests",
   });
 
+  // The employee is told through the REAL notification store when a request
+  // comes back with a question or is resolved. The delivery policy applies
+  // (consent, quiet hours, leave, the kill switch, the digest), and the
+  // response reports what actually happened — so the interface never claims
+  // a notification it cannot prove.
+  let notification: { status: string; reasons: string[]; id: string | null } | null = null;
+  if (from !== to && (to === "returned" || to === "resolved")) {
+    const question = request.returnQuestion?.question?.trim();
+    const delivered = deliverNotification({
+      employeeId: request.employeeId,
+      type: "request_update",
+      category: "request",
+      priority: "normal",
+      title:
+        to === "returned" ? "We need one more detail" : "Your request is resolved",
+      titleAr: to === "returned" ? "نحتاج تفصيلاً إضافياً" : "تم حل طلبك",
+      body:
+        to === "returned"
+          ? (question ?? "We need one more detail — check your Requests tab.")
+          : "Here's what changed.",
+      bodyAr:
+        to === "returned"
+          ? (question ?? "نحتاج تفصيلاً إضافياً — تحقق من تبويب الطلبات.")
+          : "إليك ما تغيّر.",
+      action: { label: "Open your requests", labelAr: "افتح طلباتك", view: "requests" },
+    });
+    notification = {
+      status: delivered.status,
+      reasons: delivered.reasons,
+      id: delivered.notification?.id ?? null,
+    };
+  }
+
   return success(
     {
       ...request,
       servedFrom,
       transition: { from, to },
+      notification,
     },
     {
       servedFrom,

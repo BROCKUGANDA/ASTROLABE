@@ -422,7 +422,7 @@ export function ManagerScreen() {
           ...prev,
         ]);
         toast.success(locale === "ar" ? "جُدول التنبيه" : "Nudge scheduled", {
-          description: `${step.label} · ${employee.employeeName} · ${locale === "ar" ? lbl.ar : lbl.en}`,
+          description: `${step.label} · ${employee.employeeName} · ${locale === "ar" ? lbl.ar : lbl.en} · ${simulatedNote(locale === "ar", { en: "no reminder is dispatched", ar: "لا يُرسَل أي تذكير" })}`,
         });
       }
     },

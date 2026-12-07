@@ -2890,8 +2890,17 @@ export function ServiceOwnerScreen() {
           const json = await res.json().catch(() => null);
           throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
         }
-        const json: ApiEnvelope<ServiceRequest> = await res.json();
+        const json: ApiEnvelope<
+          ServiceRequest & {
+            notification?: { status: string; reasons: string[]; id: string | null } | null;
+          }
+        > = await res.json();
         if (!json.ok || !json.data) throw new Error(json.error?.message ?? "Unknown error");
+        // What the server did about telling the employee. The route puts the
+        // message through the real notification store and reports the
+        // outcome, so the toast below can state a fact instead of claiming
+        // a notification nobody can verify.
+        const notified = json.data.notification ?? null;
 
         // Optimistically update local state — including the structured
         // returnQuestion payload so the queue card shows the active question
@@ -2924,17 +2933,43 @@ export function ServiceOwnerScreen() {
             prev.map((r) => (r.id === id ? { ...r, returnCount: r.returnCount + 1 } : r)),
           );
           toast.success(
-            locale === "ar"
-              ? "تم إشعار الموظف: نحتاج تفصيلاً إضافياً — تحقق من تبويب الطلبات"
-              : "Employee notified: We need one more detail — check your Requests tab",
-            { description: opts?.question },
+            notified?.status === "delivered"
+              ? locale === "ar"
+                ? "تم إشعار الموظف: نحتاج تفصيلاً إضافياً — تحقق من تبويب الطلبات"
+                : "Employee notified: We need one more detail — check your Requests tab"
+              : locale === "ar"
+                ? "أُعيد الطلب — لم يُبلَّغ الموظف"
+                : "Request returned — the employee was not notified",
+            {
+              description:
+                notified?.status === "delivered"
+                  ? (opts?.question ?? "")
+                  : `${opts?.question ?? ""} · ${
+                      locale === "ar"
+                        ? `لم يُبلَّغ الموظف (سياسة التوصيل: ${notified?.reasons.join(", ") || "policy"})`
+                        : `the employee was not notified (delivery held: ${notified?.reasons.join(", ") || "policy"})`
+                    }`,
+            },
           );
         } else if (to === "resolved") {
           toast.success(
-            locale === "ar"
-              ? "تم إشعار الموظف: تم حل طلبك — إليك ما تغيّر"
-              : "Employee notified: Your request is resolved — here's what changed",
-            { description: opts?.note },
+            notified?.status === "delivered"
+              ? locale === "ar"
+                ? "تم إشعار الموظف: تم حل طلبك — إليك ما تغيّر"
+                : "Employee notified: Your request is resolved — here's what changed"
+              : locale === "ar"
+                ? "حُلّ الطلب — لم يُبلَّغ الموظف"
+                : "Request resolved — the employee was not notified",
+            {
+              description:
+                notified?.status === "delivered"
+                  ? (opts?.note ?? "")
+                  : `${opts?.note ?? ""} · ${
+                      locale === "ar"
+                        ? `لم يُبلَّغ الموظف (سياسة التوصيل: ${notified?.reasons.join(", ") || "policy"})`
+                        : `the employee was not notified (delivery held: ${notified?.reasons.join(", ") || "policy"})`
+                    }`,
+            },
           );
         } else if (to === "acknowledged") {
           toast.success(locale === "ar" ? "تم الاستلام" : "Acknowledged", { description: id });
