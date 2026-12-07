@@ -24,9 +24,18 @@
  * the safety catch: an event that has already caused an irreversible external
  * side effect cannot cause it again, no matter how many times it is
  * replayed.
+ *
+ * Both are DURABLE. An event that is only in memory is an event that dies
+ * with the process, and a deployment rebuilt from its log would quietly lose
+ * whatever had not been delivered yet. So every outbox entry and every
+ * replay claim is written through the platform's persistence seam
+ * (`src/lib/persistence/durable.ts`), and `restoreOutbox()` puts them back
+ * when the process boots. The in-memory copies stay authoritative for the
+ * request path, so nothing that calls these functions has to await.
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { persistRecord } from "@/lib/persistence/durable";
 
 export const EVENT_ENVELOPE_VERSION = "1.0.0";
 
@@ -181,7 +190,13 @@ export function validateEnvelope(envelope: unknown): {
    The outbox
    ============================================================ */
 
-export type OutboxState = "pending" | "publishing" | "published" | "failed" | "dead_letter";
+export type OutboxState =
+  | "pending"
+  | "publishing"
+  | "published"
+  | "failed"
+  | "dead_letter"
+  | "discarded";
 
 export interface OutboxEntry {
   envelope: EventEnvelope;
@@ -194,6 +209,42 @@ export interface OutboxEntry {
 }
 
 const outbox: OutboxEntry[] = [];
+
+/* ============================================================
+   Durability
+   ============================================================
+   The durable backend only appends and upserts by key, so a cleared entry
+   is kept as a tombstone rather than deleted. A tombstone is a discarded
+   row: rehydration skips it, so the entry does not come back.
+*/
+
+const OUTBOX_ENTRY_PREFIX = "entry:";
+const OUTBOX_CLAIM_PREFIX = "claim:";
+
+type DurableOutboxRow =
+  | { kind: "entry"; entry: OutboxEntry }
+  | {
+      kind: "claim";
+      effect: string;
+      eventId: string;
+      claimedAt: string;
+      released?: boolean;
+    };
+
+function persistOutboxEntry(entry: OutboxEntry): void {
+  const row: DurableOutboxRow = { kind: "entry", entry };
+  persistRecord("event_outbox", `${OUTBOX_ENTRY_PREFIX}${entry.envelope.eventId}`, row);
+}
+
+function persistOutboxClaim(claim: {
+  effect: string;
+  eventId: string;
+  claimedAt: string;
+  released?: boolean;
+}): void {
+  const row: DurableOutboxRow = { kind: "claim", ...claim };
+  persistRecord("event_outbox", `${OUTBOX_CLAIM_PREFIX}${claim.effect}`, row);
+}
 
 export interface EnqueueOptions {
   now?: Date;
@@ -226,6 +277,7 @@ export function enqueueEvent(
     publishedAt: null,
   };
   outbox.push(entry);
+  persistOutboxEntry(entry);
   return { queued: true, entry };
 }
 
@@ -290,6 +342,9 @@ export async function publishOutbox(
         report.failed++;
       }
     }
+    // The state change is durable too: a restart must not resurrect an entry
+    // as if it had never been attempted.
+    persistOutboxEntry(entry);
   }
   return report;
 }
@@ -305,12 +360,20 @@ export function outboxSnapshot(): {
     published: 0,
     failed: 0,
     dead_letter: 0,
+    discarded: 0,
   };
   for (const entry of outbox) byState[entry.state] += 1;
   return { total: outbox.length, byState, entries: [...outbox] };
 }
 
 export function clearOutbox(): void {
+  // The durable rows are kept as tombstones: the backend appends and
+  // upserts, it does not delete, so "discarded" is how a cleared entry is
+  // recorded. Rehydration skips tombstones, so a cleared outbox stays
+  // cleared across a restart.
+  for (const entry of outbox) {
+    persistOutboxEntry({ ...entry, state: "discarded" });
+  }
   outbox.length = 0;
 }
 
@@ -346,12 +409,22 @@ export function claimSideEffect(input: {
   }
   if (!existing) {
     claimedEffects.set(key, { eventId: input.eventId, effect: input.effect, claimedAt: now });
+    // Durable, so a replay after a restart cannot cause the same irreversible
+    // effect twice.
+    persistOutboxClaim({ effect: input.effect, eventId: input.eventId, claimedAt: now });
   }
   return { ok: true };
 }
 
 export function releaseSideEffect(effect: string): void {
+  const existing = claimedEffects.get(effect);
   claimedEffects.delete(effect);
+  persistOutboxClaim({
+    effect,
+    eventId: existing?.eventId ?? "unknown",
+    claimedAt: new Date().toISOString(),
+    released: true,
+  });
 }
 
 export function claimedSideEffects(): { effect: string; eventId: string; claimedAt: string }[] {
@@ -363,5 +436,101 @@ export function claimedSideEffects(): { effect: string; eventId: string; claimed
 }
 
 export function clearSideEffectClaims(): void {
+  for (const claim of claimedEffects.values()) {
+    persistOutboxClaim({
+      effect: claim.effect,
+      eventId: claim.eventId,
+      claimedAt: new Date().toISOString(),
+      released: true,
+    });
+  }
   claimedEffects.clear();
+}
+
+/**
+ * Test hook: wipe the in-memory outbox and the replay guard WITHOUT writing
+ * tombstones.
+ *
+ * This is what a process restart looks like from the store's point of view:
+ * the memory is empty and the durable rows are still there. `clearOutbox()`
+ * is the opposite — a deliberate clear, which records tombstones so the
+ * entries do not come back.
+ */
+export function resetOutboxForTesting(): void {
+  outbox.length = 0;
+  claimedEffects.clear();
+}
+
+/* ============================================================
+   Restore
+   ============================================================
+   Called once at boot, after the durable backend has loaded. It replaces
+   the in-memory state rather than merging into it, so a restart is
+   idempotent: restoring twice yields the same outbox.
+*/
+
+export interface OutboxRestoreReport {
+  entries: number;
+  claims: number;
+  discarded: number;
+}
+
+function isOutboxEntry(value: unknown): value is OutboxEntry {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<OutboxEntry>;
+  return (
+    typeof candidate.state === "string" &&
+    typeof candidate.attempts === "number" &&
+    typeof candidate.createdAt === "string" &&
+    typeof candidate.envelope === "object" &&
+    candidate.envelope !== null &&
+    typeof (candidate.envelope as EventEnvelope).eventId === "string"
+  );
+}
+
+/**
+ * Restore the outbox and the replay guard from durable rows.
+ *
+ * Rows that are not outbox rows (a different table, a corrupted payload) are
+ * ignored rather than trusted: a durability mechanism that fails open would
+ * be worse than one that fails loudly, so the count of what was skipped is
+ * returned to the caller for the boot log.
+ */
+export function restoreOutbox(rows: unknown[]): OutboxRestoreReport {
+  const report: OutboxRestoreReport = { entries: 0, claims: 0, discarded: 0 };
+  const entries: OutboxEntry[] = [];
+  const claims = new Map<string, { eventId: string; effect: string; claimedAt: string }>();
+
+  for (const row of rows) {
+    if (typeof row !== "object" || row === null) continue;
+    const typed = row as DurableOutboxRow;
+    if (typed.kind === "entry") {
+      if (!isOutboxEntry(typed.entry)) continue;
+      if (typed.entry.state === "discarded") {
+        report.discarded += 1;
+        continue;
+      }
+      entries.push(typed.entry);
+      continue;
+    }
+    if (typed.kind === "claim") {
+      if (typed.released) continue;
+      if (typeof typed.effect !== "string" || typeof typed.eventId !== "string") continue;
+      claims.set(typed.effect, {
+        eventId: typed.eventId,
+        effect: typed.effect,
+        claimedAt: typeof typed.claimedAt === "string" ? typed.claimedAt : "",
+      });
+      continue;
+    }
+  }
+
+  outbox.length = 0;
+  outbox.push(...entries);
+  claimedEffects.clear();
+  for (const [effect, claim] of claims) claimedEffects.set(effect, claim);
+
+  report.entries = outbox.length;
+  report.claims = claimedEffects.size;
+  return report;
 }

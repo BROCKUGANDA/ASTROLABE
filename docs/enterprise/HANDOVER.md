@@ -129,7 +129,7 @@ Centre is about the wires that feed them.
 | Capabilities | What the platform can do and which connection offers it; a capability nobody offers is an integration gap, made visible | `GET /api/v1/admin/connectors` → `capabilities` |
 | Data contracts | The canonical field registry: for every canonical kind, each field's owner, precedence, classification, sync direction, permitted purposes and freshness | `GET /api/v1/admin/connectors/contracts` |
 | Field mapping | The mapping editor: pick a connector and a canonical kind, place each upstream path onto a contract field, validate the mapping, preview a sample payload through the real mapper, then save it | `POST /api/v1/admin/connectors/[id]` → `validate_mapping` / `preview_mapping` / `set_mapping` |
-| Event monitor | What the pipeline has admitted, what the outbox is holding, and every dead letter with its reason | `GET /api/v1/admin/connectors/events` |
+| Event monitor | What the pipeline has admitted, what the outbox is holding, every dead letter with its reason, and which durable backend the outbox is written through to | `GET /api/v1/admin/connectors/events` |
 
 Rules the surface enforces, so an operator does not have to remember them:
 
@@ -183,7 +183,13 @@ Lifecycle: `draft → in_review → approved → published`, with `rejected`,
 With `ASTROLABE_PERSISTENCE=prisma` the registry (and audit chain, event
 log, policy registry, request ledger and escalation store) is durable —
 writes go through to the `DurableRecord` table and the published version is
-re-applied to the live map on boot. With persistence unset (default) the
+re-applied to the live map on boot. The **connector outbox and its replay
+guard** are durable on the same seam (`event_outbox`): an event that had not
+been delivered when the process stopped is still pending after the restart,
+a failure keeps its attempts and its retry time, a dead letter stays
+dead-lettered, and an irreversible effect that was already claimed cannot be
+claimed again — so a deployment rebuilt from its log cannot double-apply
+anything. With persistence unset (default) the
 registries are in-memory and a restart reverts to the pack map. Postgres is
 the same schema with a one-line datasource change (architecture doc).
 

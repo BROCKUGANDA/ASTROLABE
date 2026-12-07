@@ -36,6 +36,7 @@ export type DurableTable =
   | "event_admitted"
   | "event_deadletter"
   | "event_meta"
+  | "event_outbox"
   | "workflow"
   | "policy"
   | "request"
@@ -176,6 +177,8 @@ export interface RehydrateReport {
   auditChainValid: boolean;
   admittedEvents: number;
   deadLetterEvents: number;
+  outboxEntries: number;
+  outboxClaims: number;
   workflows: number;
   publishedWorkflowId: string | null;
   policies: number;
@@ -207,6 +210,7 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     executionJobsRaw,
     mobilityCasesRaw,
     directoryRowsRaw,
+    outboxRowsRaw,
   ] = await Promise.all([
     backend.loadAll("audit"),
     backend.loadAll("event_admitted"),
@@ -220,6 +224,7 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     backend.loadAll("execution_job"),
     backend.loadAll("mobility_case"),
     backend.loadAll("directory"),
+    backend.loadAll("event_outbox"),
   ]);
 
   const auditMod = await import("@/lib/privacy/audit");
@@ -239,6 +244,15 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     >[0]["deadLetter"],
     duplicateCount: typeof metaPayload.duplicateCount === "number" ? metaPayload.duplicateCount : 0,
   });
+
+  // The connector outbox and its replay guard: an event that had not been
+  // delivered when the process stopped is still pending after the restart.
+  const integrationsMod = await import("@/lib/integrations/events");
+  const outboxRestore = integrationsMod.restoreOutbox(
+    outboxRowsRaw.map((r) => r.payload) as Parameters<
+      typeof integrationsMod.restoreOutbox
+    >[0],
+  );
 
   const workflowsMod = await import("@/lib/ops/workflows");
   const publishedId = workflowsMod.restoreWorkflows(
@@ -295,6 +309,8 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     auditChainValid: chain.valid,
     admittedEvents: admitted.length,
     deadLetterEvents: deadLetter.length,
+    outboxEntries: outboxRestore.entries,
+    outboxClaims: outboxRestore.claims,
     workflows: workflowsRaw.length,
     publishedWorkflowId: publishedId,
     policies: policiesRaw.length,

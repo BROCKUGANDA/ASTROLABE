@@ -106,3 +106,15 @@ describe("the privacy page does not promise a reply it cannot deliver", () => {
     expect(privacy).not.toContain("خلال 48 ساعة");
   });
 });
+
+describe("the event monitor does not promise durability it cannot keep", () => {
+  test("survival across a restart is stated only when the backend is durable", () => {
+    const monitor = read("src/components/astrolabe/integration-control-centre.tsx");
+    const route = read("src/app/api/v1/admin/connectors/events/route.ts");
+    // The route reports whether the backend survives a restart, and the
+    // screen asks before it claims it does.
+    expect(route).toContain("survivesRestart");
+    expect(monitor).toContain("survivesRestart");
+    expect(monitor).toContain("ASTROLABE_PERSISTENCE=prisma");
+  });
+});

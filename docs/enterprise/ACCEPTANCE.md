@@ -18,7 +18,7 @@ the architecture doc names the swap point.
 | 9 | Operators administer without code | Working (bounded) | Operations workspace with eleven sections: Operations Centre, workflow editor, work queues, versioned service directory, policy administration, Event Centre, analytics, governance, integrations, platform administration, Handover Centre — all via guarded APIs + Admin console. Durable when `ASTROLABE_PERSISTENCE=prisma`: registries/audit/event log/directory write through to `DurableRecord` and rehydrate on boot, published map re-applied (HANDOVER §2) |
 | 10 | Workflow changes versioned and reversible | Working | `ops/workflows.ts`: snapshot hash per version, supersede/rollback states, full history; simulation before approval; rollback hot-swaps the prior version back live (proven in `tests/ops/hotswap.test.ts`) |
 | 11 | Failed integrations visible and recoverable | Working (framework) / Simulated (adapters) | Webhook receiver with HMAC-SHA256 + replay window; idempotent admission; `id_conflict` + malformed → dead-letter with reason codes; `admin.events` + Operations Centre surface it; reference HRIS/ITSM adapters are offline and labelled `simulated`. **Extended** by the Integration Control Centre: connector lifecycle (suspend reversible / revoke terminal), capability matrix, canonical field-ownership registry, field-mapping editor (validate / preview / save), and an event monitor over the outbox, admitted events and dead letters. No live Emirates tenant is connected |
-| 12 | Existing tests continue to pass | Working | 415 tests green (`bun test tests/`), including the pre-existing engine/privacy/contract suites, `tests/ops/*` (dashboard, workflow, policy, event ingestion, execution, federation, directory registry, Event Centre, analytics, **owner availability and cover routing**) and `tests/persistence/*`, plus `tests/requests/lifecycle.test.ts` (the request lifecycle log); also a two-process Prisma restart proof; `bun run verify` = typecheck + lint + tests + backtest + production build |
+| 12 | Existing tests continue to pass | Working | 437 tests green (`bun test tests/`), including the pre-existing engine/privacy/contract suites, `tests/ops/*` (dashboard, workflow, policy, event ingestion, execution, federation, directory registry, Event Centre, analytics, **owner availability and cover routing**) and `tests/persistence/*`, plus `tests/requests/lifecycle.test.ts` (the request lifecycle log); also a two-process Prisma restart proof; `bun run verify` = typecheck + lint + tests + backtest + production build |
 | 13 | Demo distinguishes working vs simulated | Working | README §4 "What is real and what is simulated"; this matrix; in-product labels on simulated surfaces |
 | 14 | Enterprise handover documentation complete | Working | `docs/enterprise/HANDOVER.md` + `ARCHITECTURE-INTEGRATIONS-SECURITY.md` + this file: admin manual, workflow/policy/service-owner guides, integrations, API, RBAC, data dictionary, runbooks, security, backup/recovery, release, incident response, training, checklist |
 
@@ -62,6 +62,18 @@ the architecture doc names the swap point.
   dead-letter, and a replay guard so a replayed event cannot duplicate an
   irreversible external effect. The engine consumes journey events through
   the existing idempotent seam; the envelope sits above it.
+  **Extended — the outbox is durable.** Every entry and every replay claim
+  is written through the platform's persistence seam (`event_outbox` table;
+  Prisma in production, in-memory in tests), and `rehydrateDurable()` puts
+  them back at boot. An event that had not been delivered when the process
+  stopped is still pending after the restart; a failure keeps its attempts,
+  its error and its retry time; a dead letter stays dead-lettered; a claimed
+  irreversible effect cannot be claimed again; and a deliberately cleared
+  outbox stays cleared (cleared entries are kept as tombstones, because the
+  backend upserts and never deletes). `tests/integrations/outbox-durability.test.ts`
+  proves each of those across a simulated restart. The event monitor names
+  the backend it is writing to, so an operator never has to guess whether a
+  restart loses undelivered messages.
 - §8A operations dashboard — **new**: `GET /api/v1/admin/ops` + Operations
   Centre card in Admin.
 - §8 analytics workspace — **new**: `GET /api/v1/admin/analytics` + the
@@ -134,8 +146,12 @@ the architecture doc names the swap point.
   same tokens, RTL, and loading/error/retry states.
 - §12 testing — **extended** with `tests/integrations/*`
   (contracts, external-id mapping and source-of-truth resolution, the event
-  envelope / outbox / replay guard, connector lifecycle, configuration
-  validation and error classification), `tests/security/public-entry.test.ts`
+  envelope / outbox / replay guard, the durable outbox across a simulated
+  restart, connector lifecycle, configuration
+  validation and error classification), `tests/ui/honest-actions.test.ts`
+  (every employee action reaches a real endpoint, no empty handlers or dead
+  anchors, and a simulated action says so in the same breath as its success
+  message), `tests/security/public-entry.test.ts`
   and `tests/security/session-lifecycle.test.ts` (the door, sign-out scope and
   the session-adoption regression that keeps the console reachable), and `tests/ui/responsive-rtl.test.ts` (static
   contract for the phone/tablet shell, safe areas, mobile input zoom, RTL
@@ -165,6 +181,7 @@ internal number is shown to anyone.
 | 3D instrument | Working | `src/components/three/compass.tsx`: a brass compass rose with a graduated scale and a needle that hunts to a bearing, with a CSS fallback, a shared device-pixel-ratio policy and a container-fit guarantee; the astrolabe itself is unchanged |
 | No version or invented-metric strings in front of an employee | Working | the footer states what the environment is instead ("Synthetic only", "Signed in as …", "Audit recording"); pinned by `tests/ui/public-surface.test.ts` |
 | Integration Control Centre | Working | `src/components/astrolabe/integration-control-centre.tsx` — connections, capabilities, data contracts, field mapping, event monitor; every action hits a guarded, audited endpoint |
+| Every action does something, or says it is a prototype | Working | the employee's own actions reach real endpoints (printable export, correction request with a receipt, disputed answer with an answer id); a button that opened nothing was removed; the actions that only change this session say so in the same breath as their success message (`src/lib/ui/simulated.ts`); pinned by `tests/ui/honest-actions.test.ts` |
 
 ## Latest verification run — 2026-12-07
 
@@ -174,7 +191,7 @@ Run against the working tree, not a claim carried forward from an earlier build:
 |---|---|---|
 | Type check | `bun run typecheck` | exit 0 |
 | Lint | `bun run lint` | exit 0 |
-| Unit / integration | `bun test tests/` | 415 pass, 0 fail (2596 assertions, 40 files) |
+| Unit / integration | `bun test tests/` | 437 pass, 0 fail (2677 assertions, 43 files) |
 | Backtest | `bun run backtest` | SCORECARD: PASS (replay determinism identical across 3 processes, 20/20 claims cited, 11/11 must-abstain abstained, 0 non-escalating scenarios escalated, p95 1.8ms) |
 | Production build | `bun run build` | exit 0, standalone bundle assembled |
 | Bundle secret scan | `bash scripts/ci-bundle-scan.sh` | clean |

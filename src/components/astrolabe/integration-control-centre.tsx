@@ -9,10 +9,11 @@
  *
  * Everything on this screen is real: the connectors listed are the ones the
  * server has registered, the actions call guarded endpoints and audit
- * themselves, the field registry is the one the validator enforces, and a
- * mapping preview is run through the same code the sync uses. Where
- * something is not built — a live tenant, a durable outbox — the screen
- * says so instead of implying otherwise.
+ * themselves, the field registry is the one the validator enforces, a
+ * mapping preview is run through the same code the sync uses, and the
+ * outbox is written through to the durable backend (the monitor names which
+ * one). Where something is not built — a live tenant, a session-backed
+ * identity provider — the screen says so instead of implying otherwise.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -69,6 +70,7 @@ interface EventMonitor {
   outbox: {
     total: number;
     byState: Record<string, number>;
+    durability: { writeThrough: boolean; backend: string; survivesRestart: boolean };
     entries: {
       eventId: string;
       eventType: string;
@@ -1149,15 +1151,32 @@ function EventMonitorView({ monitor, ar }: { monitor: EventMonitor | null; ar: b
           label={ar ? "في صندوق الصادر" : "outbox"}
           value={String(monitor.outbox.total)}
           hint={Object.entries(monitor.outbox.byState)
+            .filter(([k]) => k !== "discarded")
             .map(([k, v]) => `${k}:${v}`)
             .join(" · ")}
         />
         <Stat
-          label={ar ? "في-mortandad الرسائل" : "dead letters"}
+          label={ar ? "الرسائل الميتة" : "dead letters"}
           value={String(monitor.deadLetters.length)}
           hint={ar ? "مرفوضة بانتظار المراجعة" : "refused, waiting for a human"}
         />
       </div>
+
+      {/*
+        The outbox is written through to the durable backend, and the monitor
+        says whether that backend actually survives a restart — an operator
+        should never have to guess whether a restart loses the messages that
+        have not been delivered yet.
+      */}
+      <p className="text-[11px]" style={{ color: "var(--text-lo)" }}>
+        {monitor.outbox.durability.survivesRestart
+          ? ar
+            ? `صندوق الصادر يُكتب في التخزين الدائم (${monitor.outbox.durability.backend}) — ما لم يُسلَّم يبقى بعد إعادة التشغيل.`
+            : `The outbox is written through to the ${monitor.outbox.durability.backend} backend — anything not delivered yet survives a restart.`
+          : ar
+            ? `صندوق الصادر يُكتب في الذاكرة (${monitor.outbox.durability.backend}) — لا شيء يبقى بعد إعادة التشغيل. اضبط ASTROLABE_PERSISTENCE=prisma ليصبح للصندوق ثبات.`
+            : `The outbox is written to the in-process ${monitor.outbox.durability.backend} backend — nothing survives a restart. Set ASTROLABE_PERSISTENCE=prisma to make the outbox durable.`}
+      </p>
 
       <section className="ast-card p-4">
         <h2 className="text-[13px] font-semibold" style={{ color: "var(--text-hi)" }}>

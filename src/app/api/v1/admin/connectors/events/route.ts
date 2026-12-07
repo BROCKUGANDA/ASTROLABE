@@ -15,6 +15,7 @@ import { guard } from "@/lib/privacy/guard";
 import { appendAudit } from "@/lib/privacy/audit";
 import { outboxSnapshot } from "@/lib/integrations/events";
 import { eventStoreSnapshot } from "@/lib/events/store";
+import { getDurableBackend } from "@/lib/persistence/durable";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,17 @@ export async function GET(req: NextRequest) {
     outbox: {
       total: outbox.total,
       byState: outbox.byState,
+      // The outbox is written through to the durable backend, so an entry
+      // that has not been delivered yet survives a restart of the process.
+      // The monitor says which backend that is, and whether it is actually
+      // durable — the in-process backend loses everything on a restart, and
+      // saying otherwise would be exactly the kind of promise this platform
+      // refuses to make.
+      durability: {
+        writeThrough: true,
+        backend: getDurableBackend().name,
+        survivesRestart: getDurableBackend().name !== "memory",
+      },
       entries: outbox.entries.map((e) => ({
         eventId: e.envelope.eventId,
         eventType: e.envelope.eventType,
