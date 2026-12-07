@@ -223,7 +223,10 @@ export function resolveField(
         value: incoming.value,
         keptFrom: incoming.system,
         refused: [
-          { system: current.system, reason: `${spec.owner} owns this field; ${current.system} does not` },
+          {
+            system: current.system,
+            reason: `${spec.owner} owns this field; ${current.system} does not`,
+          },
         ],
       };
     }
@@ -237,7 +240,8 @@ export function resolveField(
       refused: [
         {
           system: loser.system,
-          reason: "neither system is the declared owner; the newer observation was kept and the difference is queued for reconciliation",
+          reason:
+            "neither system is the declared owner; the newer observation was kept and the difference is queued for reconciliation",
         },
       ],
     };
@@ -249,9 +253,7 @@ export function resolveField(
   return {
     value: current.value,
     keptFrom: current.system,
-    refused: [
-      { system: incoming.system, reason: "older observation from the same owner" },
-    ],
+    refused: [{ system: incoming.system, reason: "older observation from the same owner" }],
   };
 }
 
@@ -323,7 +325,7 @@ export function readPath(source: unknown, path: string): unknown {
 export function mapToCanonical(
   mapping: ConnectorMapping,
   payload: unknown,
-  options: { now?: string; canonicalIdFactory?: (externalId: string) => string } = {}
+  options: { now?: string; canonicalIdFactory?: (externalId: string) => string } = {},
 ): MappingResult {
   const now = options.now ?? new Date().toISOString();
   const issues: { field: string; detail: string }[] = [];
@@ -357,8 +359,7 @@ export function mapToCanonical(
 
   const fields: Record<string, unknown> = {};
   for (const rule of mapping.rules) {
-    const raw =
-      rule.constant !== undefined ? rule.constant : readPath(payload, rule.from);
+    const raw = rule.constant !== undefined ? rule.constant : readPath(payload, rule.from);
     if (raw === undefined) {
       issues.push({ field: rule.field, detail: `no value at "${rule.from}"` });
       continue;

@@ -602,11 +602,7 @@ function NextBestStepCard({
         {citation && <CitationChip citation={citation} locale={locale} />}
       </div>
 
-      <p
-        className="text-[11px] mt-4"
-        style={{ color: "var(--text-lo)" }}
-        aria-label="journey type"
-      >
+      <p className="text-[11px] mt-4" style={{ color: "var(--text-lo)" }} aria-label="journey type">
         {emp.journeyType === "onboarding"
           ? locale === "ar"
             ? "رحلة الالتحاق"

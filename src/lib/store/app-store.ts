@@ -4,11 +4,7 @@
  */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import {
-  ensureSession,
-  signOut as endSession,
-  type ConsoleRole,
-} from "../session-client";
+import { ensureSession, signOut as endSession, type ConsoleRole } from "../session-client";
 
 export type Role = "employee" | "hrbp" | "manager" | "judge" | "admin" | "service_owner";
 export type View = "today" | "journey" | "ask" | "requests" | "me" | "help" | "profile";

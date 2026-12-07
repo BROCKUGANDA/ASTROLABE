@@ -75,7 +75,12 @@ describe("the entry endpoint", () => {
   test("it reports a live session to the browser that holds one", async () => {
     process.env.ASTROLABE_DEMO_MODE = "on";
     const { newSession, signSession } = await import("../../src/lib/privacy/access");
-    const session = newSession({ sub: "E-1042", role: "employee", name: "Maria", scope: ["E-1042"] });
+    const session = newSession({
+      sub: "E-1042",
+      role: "employee",
+      name: "Maria",
+      scope: ["E-1042"],
+    });
     const req = new NextRequest(`${BASE}/api/v1/auth/entry`, {
       headers: { cookie: `astrolabe_session=${await signSession(session)}` },
     });

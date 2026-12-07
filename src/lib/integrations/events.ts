@@ -202,7 +202,7 @@ export interface EnqueueOptions {
 
 export function enqueueEvent(
   envelope: EventEnvelope,
-  options: EnqueueOptions = {}
+  options: EnqueueOptions = {},
 ): { queued: boolean; entry: OutboxEntry | null; reason?: string } {
   const validation = validateEnvelope(envelope);
   if (!validation.ok) {
@@ -253,7 +253,7 @@ export interface PublishReport {
  */
 export async function publishOutbox(
   handler: (envelope: EventEnvelope) => Promise<void>,
-  options: { now?: Date; maxAttempts?: number } = {}
+  options: { now?: Date; maxAttempts?: number } = {},
 ): Promise<PublishReport> {
   const now = options.now ?? new Date();
   const maxAttempts = options.maxAttempts ?? 5;
@@ -294,7 +294,11 @@ export async function publishOutbox(
   return report;
 }
 
-export function outboxSnapshot(): { total: number; byState: Record<OutboxState, number>; entries: OutboxEntry[] } {
+export function outboxSnapshot(): {
+  total: number;
+  byState: Record<OutboxState, number>;
+  entries: OutboxEntry[];
+} {
   const byState: Record<OutboxState, number> = {
     pending: 0,
     publishing: 0,

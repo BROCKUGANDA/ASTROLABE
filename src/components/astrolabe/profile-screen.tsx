@@ -70,9 +70,7 @@ export function ProfileScreen() {
       }
       const res = await fetch(`/api/v1/me/data?format=json&employeeId=${employeeId}`);
       if (!res.ok) {
-        toast.error(
-          ar ? "تعذّر التصدير. حاول مرة أخرى." : "The export failed. Please try again.",
-        );
+        toast.error(ar ? "تعذّر التصدير. حاول مرة أخرى." : "The export failed. Please try again.");
         return;
       }
       const blob = await res.blob();
@@ -84,9 +82,7 @@ export function ProfileScreen() {
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
-      toast.success(
-        ar ? "تم تنزيل بياناتك." : "Your data has been downloaded.",
-      );
+      toast.success(ar ? "تم تنزيل بياناتك." : "Your data has been downloaded.");
     } catch {
       toast.error(ar ? "تعذّر التصدير." : "The export failed.");
     } finally {
@@ -112,7 +108,9 @@ export function ProfileScreen() {
       toast.success(ar ? "تم تجديد الجلسة." : "Your session has been refreshed.");
     } else {
       toast.error(
-        ar ? "تعذّر تجديد الجلسة. سجّل الدخول من جديد." : "Could not refresh the session. Sign in again.",
+        ar
+          ? "تعذّر تجديد الجلسة. سجّل الدخول من جديد."
+          : "Could not refresh the session. Sign in again.",
       );
     }
   }
@@ -355,7 +353,9 @@ export function ProfileScreen() {
       />
 
       {/* Actions */}
-      <div className="flex flex-wrap gap-3">        <button
+      <div className="flex flex-wrap gap-3">
+        {" "}
+        <button
           onClick={() => setView("me")}
           className="ast-focus inline-flex items-center gap-2 h-11 px-5 rounded-[10px] text-[13px] font-semibold"
           style={{ background: "var(--brand-500)", color: "var(--surface-0)" }}
@@ -448,23 +448,21 @@ function SessionCard({
   const expired = remainingMs <= 0;
   const minutes = Math.floor(remainingMs / 60_000);
   const hours = Math.floor(minutes / 60);
-  const remainingLabel =
-    expired
+  const remainingLabel = expired
+    ? ar
+      ? "منتهية"
+      : "expired"
+    : hours >= 1
       ? ar
-        ? "منتهية"
-        : "expired"
-      : hours >= 1
-        ? ar
-          ? `${hours} س ${minutes % 60} د`
-          : `${hours}h ${minutes % 60}m`
-        : ar
-          ? `${minutes} د`
-          : `${minutes}m`;
+        ? `${hours} س ${minutes % 60} د`
+        : `${hours}h ${minutes % 60}m`
+      : ar
+        ? `${minutes} د`
+        : `${minutes}m`;
 
-  const scopeLabel =
-    Array.isArray(session.scope)
-      ? `${session.scope.length} ${ar ? "سجل" : session.scope.length === 1 ? "record" : "records"}`
-      : session.scope;
+  const scopeLabel = Array.isArray(session.scope)
+    ? `${session.scope.length} ${ar ? "سجل" : session.scope.length === 1 ? "record" : "records"}`
+    : session.scope;
 
   return (
     <div className="ast-card p-5">
@@ -500,7 +498,11 @@ function SessionCard({
           onClick={onRefresh}
           disabled={busy}
           className="ast-focus inline-flex h-9 items-center gap-2 rounded-[10px] px-3 text-[12px] font-medium disabled:opacity-60"
-          style={{ background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-hi)" }}
+          style={{
+            background: "var(--surface-2)",
+            border: "1px solid var(--border)",
+            color: "var(--text-hi)",
+          }}
         >
           <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
           {ar ? "تجديد الجلسة" : "Refresh session"}
@@ -510,7 +512,11 @@ function SessionCard({
           onClick={onSignOutHere}
           disabled={busy}
           className="ast-focus inline-flex h-9 items-center gap-2 rounded-[10px] px-3 text-[12px] font-medium disabled:opacity-60"
-          style={{ background: "transparent", border: "1px solid var(--border)", color: "var(--text-mid)" }}
+          style={{
+            background: "transparent",
+            border: "1px solid var(--border)",
+            color: "var(--text-mid)",
+          }}
         >
           {ar ? "خروج من هذا الجهاز فقط" : "Sign out on this device"}
         </button>
@@ -519,7 +525,11 @@ function SessionCard({
           onClick={onSignOutAll}
           disabled={busy}
           className="ast-focus inline-flex h-9 items-center gap-2 rounded-[10px] px-3 text-[12px] font-medium disabled:opacity-60"
-          style={{ background: "transparent", border: "1px solid var(--border)", color: "var(--text-mid)" }}
+          style={{
+            background: "transparent",
+            border: "1px solid var(--border)",
+            color: "var(--text-mid)",
+          }}
         >
           <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
           {ar ? "خروج من كل الأجهزة" : "Sign out everywhere"}
@@ -543,7 +553,8 @@ function DetailCard({
   icon: typeof Mail;
   label: string;
   value: string;
-}) {  return (
+}) {
+  return (
     <div className="ast-card p-4 flex items-center gap-3">
       <div
         className="flex items-center justify-center w-9 h-9 rounded-full shrink-0"

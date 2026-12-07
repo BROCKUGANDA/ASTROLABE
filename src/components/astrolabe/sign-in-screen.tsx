@@ -23,7 +23,15 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, useMotionValue, useTransform } from "framer-motion";
-import { Compass, Languages, Loader2, Lock, ShieldCheck, Sparkles, TriangleAlert } from "lucide-react";
+import {
+  Compass,
+  Languages,
+  Loader2,
+  Lock,
+  ShieldCheck,
+  Sparkles,
+  TriangleAlert,
+} from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
 import {
   fetchEntryConfig,
@@ -171,7 +179,11 @@ export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
                 boxShadow: "0 0 0 1px rgba(201,162,39,0.15), 0 6px 16px rgba(22,154,165,0.20)",
               }}
             >
-              <Compass className="h-4 w-4" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+              <Compass
+                className="h-4 w-4"
+                strokeWidth={1.75}
+                style={{ color: "var(--brand-400)" }}
+              />
             </div>
             <div className="flex flex-col items-start leading-none">
               <span
@@ -234,7 +246,11 @@ export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
               className="mt-6 text-center lg:text-start"
             >
               <div className="mb-3 flex items-center gap-2 lg:justify-start">
-                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: "var(--accent-500)" }} />
+                <Sparkles
+                  className="h-3.5 w-3.5"
+                  strokeWidth={1.75}
+                  style={{ color: "var(--accent-500)" }}
+                />
                 <span
                   className="text-[11px] uppercase tracking-[0.18em]"
                   style={{ color: "var(--accent-500)" }}
@@ -277,9 +293,7 @@ export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
                 backdropFilter: "blur(18px)",
               }}
             >
-              <h2 className="text-[19px] font-semibold">
-                {ar ? "تسجيل الدخول" : "Sign in"}
-              </h2>
+              <h2 className="text-[19px] font-semibold">{ar ? "تسجيل الدخول" : "Sign in"}</h2>
               <p className="mt-1 text-[12.5px]" style={{ color: "var(--text-mid)" }}>
                 {ar
                   ? "استخدم حساب مؤسستك، أو جرّب البيئة التجريبية."
@@ -323,7 +337,10 @@ export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
                 <>
                   <div className="my-5 flex items-center gap-3">
                     <span className="h-px flex-1" style={{ background: "var(--border-soft)" }} />
-                    <span className="text-[10px] uppercase tracking-[0.18em]" style={{ color: "var(--text-lo)" }}>
+                    <span
+                      className="text-[10px] uppercase tracking-[0.18em]"
+                      style={{ color: "var(--text-lo)" }}
+                    >
                       {ar ? "أو" : "or"}
                     </span>
                     <span className="h-px flex-1" style={{ background: "var(--border-soft)" }} />
@@ -331,7 +348,10 @@ export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
 
                   <div
                     className="rounded-[14px] p-4"
-                    style={{ background: "var(--surface-1)", border: "1px solid var(--border-soft)" }}
+                    style={{
+                      background: "var(--surface-1)",
+                      border: "1px solid var(--border-soft)",
+                    }}
                   >
                     <div className="mb-3 flex items-center justify-between gap-2">
                       <span
@@ -436,7 +456,11 @@ export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
                     color: "var(--text-mid)",
                   }}
                 >
-                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+                  <ShieldCheck
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    strokeWidth={1.75}
+                    style={{ color: "var(--brand-400)" }}
+                  />
                   <p className="text-[12px] leading-relaxed">
                     {ar
                       ? "البيئة التجريبية معطّلة على هذا التوزيع. سجّل الدخول بحساب مؤسستك."

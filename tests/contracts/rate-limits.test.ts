@@ -32,7 +32,12 @@ describe("write-endpoint rate limits", () => {
     // A subject unique to this file: the bucket map is process-wide, so the
     // test must not spend a real employee's budget for other test files.
     const cookie = await cookieFor(
-      newSession({ sub: "RL-TEST-REQ", role: "employee", name: "Limiter test", scope: ["RL-TEST-REQ"] }),
+      newSession({
+        sub: "RL-TEST-REQ",
+        role: "employee",
+        name: "Limiter test",
+        scope: ["RL-TEST-REQ"],
+      }),
     );
     let last = 0;
     // An invalid type never mutates state, but the limiter runs before the

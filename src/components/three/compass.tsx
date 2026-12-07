@@ -359,7 +359,8 @@ function CompassCssFallback() {
       <div
         className="ast-spin-slow aspect-square h-[74%] rounded-full"
         style={{
-          background: "radial-gradient(circle at 32% 28%, rgba(22,154,165,0.30), rgba(11,17,28,0.75))",
+          background:
+            "radial-gradient(circle at 32% 28%, rgba(22,154,165,0.30), rgba(11,17,28,0.75))",
           border: "2px solid rgba(201,162,39,0.42)",
           boxShadow: "0 0 0 6px rgba(22,154,165,0.10), 0 18px 50px rgba(0,0,0,0.45)",
         }}
@@ -367,7 +368,8 @@ function CompassCssFallback() {
         <div
           className="m-[18%] aspect-square rounded-full"
           style={{
-            background: "conic-gradient(from 0deg, rgba(201,162,39,0.42), transparent 40%, rgba(22,154,165,0.28) 70%, rgba(201,162,39,0.42))",
+            background:
+              "conic-gradient(from 0deg, rgba(201,162,39,0.42), transparent 40%, rgba(22,154,165,0.28) 70%, rgba(201,162,39,0.42))",
           }}
         />
       </div>
@@ -384,11 +386,7 @@ export interface CompassRose3DProps {
   intensity?: number;
 }
 
-export function CompassRose3D({
-  bearing = null,
-  spin = true,
-  intensity = 1,
-}: CompassRose3DProps) {
+export function CompassRose3D({ bearing = null, spin = true, intensity = 1 }: CompassRose3DProps) {
   const dpr = useCanvasDpr();
 
   return (

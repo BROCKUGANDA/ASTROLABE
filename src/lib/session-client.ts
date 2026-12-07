@@ -180,7 +180,8 @@ export async function ensureSession(role: ConsoleRole, employeeId: string): Prom
     try {
       if (role === "employee") return await post({ employeeId }, {}, employeeId);
       if (role === "hrbp") return await post({ employeeId, actingAs: "hrbp" }, {}, employeeId);
-      if (role === "manager") return await post({ employeeId, actingAs: "manager" }, {}, employeeId);
+      if (role === "manager")
+        return await post({ employeeId, actingAs: "manager" }, {}, employeeId);
       if (role === "service_owner") {
         return await post({ employeeId, actingAs: "service_owner" }, {}, employeeId);
       }

@@ -68,11 +68,7 @@ export type ConnectorMode = "simulated" | "live";
 export type ConnectorState = "active" | "suspended" | "revoked";
 
 export type AuthScheme =
-  | "hmac_webhook"
-  | "oauth2_client_credentials"
-  | "api_key"
-  | "session_federated"
-  | "none";
+  "hmac_webhook" | "oauth2_client_credentials" | "api_key" | "session_federated" | "none";
 
 /** How a failure is classified, and therefore what happens next. */
 export type ConnectorErrorClass =
@@ -304,8 +300,7 @@ export function listManifests(): ConnectorManifest[] {
 }
 
 export type LifecycleOutcome =
-  | { ok: true; manifest: ConnectorManifest }
-  | { ok: false; reason: string };
+  { ok: true; manifest: ConnectorManifest } | { ok: false; reason: string };
 
 /**
  * Move a connector through its lifecycle.
@@ -433,10 +428,16 @@ export function capabilityCatalogue(): CapabilityCatalogueEntry[] {
    ──────────────────────────────────────────── */
 
 const ERROR_CLASSES: { pattern: RegExp; cls: ConnectorErrorClass }[] = [
-  { pattern: /\b(401|403)\b|unauthor|forbidden|invalid credential|token expired/i, cls: "authentication" },
+  {
+    pattern: /\b(401|403)\b|unauthor|forbidden|invalid credential|token expired/i,
+    cls: "authentication",
+  },
   { pattern: /\b(429)\b|rate.?limit|too many requests/i, cls: "rate_limited" },
   { pattern: /timed? ?out|timeout|aborted/i, cls: "timeout" },
-  { pattern: /schema|validation|malformed|unexpected field|missing field/i, cls: "schema_violation" },
+  {
+    pattern: /schema|validation|malformed|unexpected field|missing field/i,
+    cls: "schema_violation",
+  },
   { pattern: /conflict|idempotenc/i, cls: "conflict" },
   { pattern: /\b(5\d\d)\b|unavailable|connection refused|dns/i, cls: "upstream_unavailable" },
 ];
@@ -463,8 +464,7 @@ export function listConnectors(): ConnectorStatus[] {
     const h = healthOf(c.id);
     const manifest = manifests.get(c.id);
     const secretConfigured =
-      manifest?.auth.secretEnv === null ||
-      manifest?.auth.secretEnv === undefined
+      manifest?.auth.secretEnv === null || manifest?.auth.secretEnv === undefined
         ? true
         : Boolean(process.env[manifest.auth.secretEnv]);
     const state = manifest?.state ?? "active";
@@ -785,11 +785,22 @@ registerConnector(hrisConnector, {
   ],
   configSchema: [
     { field: "baseUrl", type: "string", required: true, description: "The HRIS API root." },
-    { field: "intervalMinutes", type: "number", required: false, description: "Reconciliation interval." },
+    {
+      field: "intervalMinutes",
+      type: "number",
+      required: false,
+      description: "Reconciliation interval.",
+    },
   ],
   config: { baseUrl: "https://synthetic.invalid/hris", intervalMinutes: 60 },
   limits: { timeoutMs: 8_000, maxRetries: 3, rateLimitPerMinute: 60, backoffBaseMs: 500 },
-  sync: { mode: "webhook_first", intervalMinutes: 60, cursorPath: "meta.nextCursor", cursor: null, watermark: null },
+  sync: {
+    mode: "webhook_first",
+    intervalMinutes: 60,
+    cursorPath: "meta.nextCursor",
+    cursor: null,
+    watermark: null,
+  },
   classification: "confidential",
 });
 
@@ -823,7 +834,13 @@ registerConnector(itsmConnector, {
   ],
   config: { baseUrl: "https://synthetic.invalid/itsm", timeoutMs: 10_000 },
   limits: { timeoutMs: 10_000, maxRetries: 3, rateLimitPerMinute: 120, backoffBaseMs: 500 },
-  sync: { mode: "webhook_first", intervalMinutes: 30, cursorPath: "meta.nextCursor", cursor: null, watermark: null },
+  sync: {
+    mode: "webhook_first",
+    intervalMinutes: 30,
+    cursorPath: "meta.nextCursor",
+    cursor: null,
+    watermark: null,
+  },
   classification: "confidential",
 });
 

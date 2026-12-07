@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  useRef,
-  useMemo,
-  useLayoutEffect,
-  Component,
-  type ReactNode,
-} from "react";
+import { useRef, useMemo, useLayoutEffect, Component, type ReactNode } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useReducedMotion } from "framer-motion";
 import { Float, Sparkles, Torus } from "@react-three/drei";
