@@ -142,6 +142,16 @@ edge-set client identity, audit hash chain. Development defaults exist
 *outside production only* so a fresh clone demos; in production an unset
 secret matches nothing.
 
+**Scaling the limiter (before multi-instance).** `src/lib/rate-limit.ts`
+keeps its sliding windows in a process-local Map, so N replicas would give
+each caller N times the budget. The identifiers are already un-spoofable and
+stable across replicas (edge-derived IP plus the signed session subject), so
+only the storage has to move: put the same sliding window in Redis as a
+sorted set in one Lua script behind the existing `rateLimit()` call. Every
+route and the whole-surface ceiling in `src/proxy.ts` then share one budget
+across the fleet. This build is single-process and has no Redis, so the
+in-memory store is the honest default here.
+
 **Enterprise federation (built, off by default).** `POST /api/v1/auth/sso`
 is the completion endpoint for an IdP-signed assertion. Verification is
 real: RS256 over the raw `signingInput` with `ASTROLABE_SSO_CERT_PEM`
