@@ -83,6 +83,20 @@ describe("the employee's own actions reach a real endpoint", () => {
     expect(serviceOwner).toContain("notification");
     expect(serviceOwner).toContain("the employee was not notified");
   });
+
+  test("the console measures the queue, and does not rank named people", () => {
+    // The table it replaced was seeded from a hash of each owner's id and
+    // put an award badge on the "top performer" — invented performance data
+    // about named colleagues, which is the use this platform forbids.
+    expect(serviceOwner).not.toContain("Top performer");
+    expect(serviceOwner).not.toContain("Owner performance");
+    expect(serviceOwner).not.toContain("generateOwnerPerf");
+    expect(serviceOwner).toContain("measures the queue, not the people");
+  });
+
+  test("the seeded capacity trend says it is a projection", () => {
+    expect(serviceOwner).toContain("a projection for the demo, not measured history");
+  });
 });
 
 describe("a simulated action says so", () => {

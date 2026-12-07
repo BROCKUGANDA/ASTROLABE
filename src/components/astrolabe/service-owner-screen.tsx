@@ -41,10 +41,7 @@ import {
   TrendingUp,
   TrendingDown,
   Save,
-  ArrowUpDown,
-  ChevronUp,
   Calendar,
-  Award,
   BellOff,
   BellRing,
   Moon,
@@ -1277,20 +1274,12 @@ function computeBreachReasons(items: ServiceRequest[]): BreachReason[] {
   ];
 }
 
-/* ---------- Owner performance synthesis ----------
-   Deterministic synthetic per-owner metrics seeded by the owner ID
-   so they stay stable across re-renders but vary across owners. */
-
-type OwnerPerf = {
-  id: string;
-  name: string;
-  nameAr: string;
-  role: string;
-  ticketsHandled: number;
-  medianResolveHours: number;
-  breachRate: number; // 0-100
-  zeroClarificationRate: number; // 0-100
-};
+/* ---------- Owner capacity ----------
+   The service-owner console measures the QUEUE. It does not rank named
+   staff: a per-person performance board would be exactly the use the
+   platform's own non-use statement forbids (and its numbers would be
+   fabricated from a seed). The queue is real, so the queue is what gets
+   measured — see QueuePerformance below. */
 
 function hashStr(s: string): number {
   let h = 0;
@@ -1298,24 +1287,6 @@ function hashStr(s: string): number {
     h = (h * 31 + s.charCodeAt(i)) >>> 0;
   }
   return h;
-}
-
-function generateOwnerPerf(group: OwnerGroup): OwnerPerf[] {
-  const groupOwners = ALL_OWNERS.filter((o) => o.group === group);
-  if (groupOwners.length === 0) return [];
-  return groupOwners.map((o) => {
-    const h = hashStr(o.id);
-    return {
-      id: o.id,
-      name: o.name,
-      nameAr: o.nameAr ?? o.name,
-      role: o.role,
-      ticketsHandled: 8 + (h % 14), // 8-21
-      medianResolveHours: 12 + (h % 24), // 12-35h
-      breachRate: 4 + (h % 22), // 4-25%
-      zeroClarificationRate: 58 + (h % 38), // 58-95%
-    };
-  });
 }
 
 /* ---------- Breach reasons bar chart ---------- */
@@ -1395,7 +1366,7 @@ function BreachReasonsChart({ items, locale }: { items: ServiceRequest[]; locale
 
 /* Deterministic PRNG — used for synthetic per-day committed counts
    and the 4-week utilization trend. The hashStr() helper already
-   exists in this file (see generateOwnerPerf above). */
+   exists in this file. */
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return function () {
@@ -1871,6 +1842,18 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
         </div>
       </div>
 
+      {/*
+        The daily commitments and the four-week trend are SEEDED from the
+        size of this queue — they are a projection for the demo, not measured
+        history. The capacity per day is the owner's own declaration. Saying
+        so keeps a seeded bar chart from reading as a record.
+      */}
+      <p className="text-[10px] mt-2" style={{ color: "var(--text-lo)" }}>
+        {ar
+          ? "الالتزامات اليومية واتجاه الأسابيع الأربعة مبنية من حجم هذه القائمة — تقدير للعرض، لا سجل مقيس. أما الطاقة لكل يوم فهي تصريحك."
+          : "The daily commitments and the four-week trend are seeded from the size of this queue — a projection for the demo, not measured history. The capacity per day is your own declaration."}
+      </p>
+
       {/* Save button */}
       <button
         onClick={handleSave}
@@ -2037,196 +2020,113 @@ function SlaTrendChart({ locale }: { locale: "en" | "ar" }) {
   );
 }
 
-/* ---------- Owner performance table ---------- */
+/* ---------- The queue, measured ---------- */
 
-type SortKey = "ticketsHandled" | "medianResolveHours" | "breachRate" | "zeroClarificationRate";
-type SortDir = "asc" | "desc";
 
-function OwnerPerfTable({ group, locale }: { group: OwnerGroup; locale: "en" | "ar" }) {
-  const rows = useMemo(() => generateOwnerPerf(group), [group]);
-  const [sortKey, setSortKey] = useState<SortKey>("zeroClarificationRate");
-  const [sortDir, setSortDir] = useState<SortDir>("desc");
+/* ---------- The queue, measured ---------- */
 
-  const sorted = useMemo(() => {
-    const copy = [...rows];
-    copy.sort((a, b) => {
-      const av = a[sortKey];
-      const bv = b[sortKey];
-      const diff = sortDir === "asc" ? av - bv : bv - av;
-      return diff;
-    });
-    return copy;
-  }, [rows, sortKey, sortDir]);
+function QueuePerformance({
+  items,
+  group,
+  locale,
+}: {
+  items: ServiceRequest[];
+  group: OwnerGroup;
+  locale: "en" | "ar";
+}) {
+  const ar = locale === "ar";
+  const groupItems = useMemo(() => items.filter((r) => r.ownerGroup === group), [items, group]);
 
-  // Top performer = highest zero-clarification rate (composite: high ZCR + low breach)
-  const topPerformerId = useMemo(() => {
-    if (rows.length === 0) return null;
-    const sortedTop = [...rows].sort((a, b) => {
-      const ascore = a.zeroClarificationRate - a.breachRate * 1.5;
-      const bscore = b.zeroClarificationRate - b.breachRate * 1.5;
-      return bscore - ascore;
-    });
-    return sortedTop[0].id;
-  }, [rows]);
+  const stats = useMemo(() => {
+    const open = groupItems.filter(
+      (r) => r.status !== "resolved" && r.status !== "closed" && r.status !== "cancelled",
+    );
+    const closed = groupItems.filter((r) => r.status === "resolved" || r.status === "closed");
+    const roundTrips = groupItems.filter((r) => r.returnCount > 0).length;
+    const reassigned = groupItems.filter((r) => r.reassignCount > 0).length;
+    const ages = open
+      .map((r) => differenceInHours(PACK_NOW, new Date(r.openedAt)))
+      .filter((h) => Number.isFinite(h) && h >= 0)
+      .sort((a, b) => a - b);
+    const medianAge = ages.length
+      ? ages.length % 2
+        ? ages[(ages.length - 1) 	/ 2]
+        : (ages[ages.length / 2 - 1] + ages[ages.length / 2]) / 2
+      : null;
+    return { open: open.length, closed: closed.length, roundTrips, reassigned, medianAge };
+  }, [groupItems]);
 
-  const toggleSort = (k: SortKey) => {
-    if (sortKey === k) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setSortKey(k);
-      setSortDir("desc");
-    }
-  };
-
-  const columns: { key: SortKey; label: string; labelAr: string; align: "left" | "right" }[] = [
-    { key: "ticketsHandled", label: "Tickets handled", labelAr: "تذاكر معالجة", align: "right" },
-    { key: "medianResolveHours", label: "Median resolve", labelAr: "وسيط الحل", align: "right" },
-    { key: "breachRate", label: "Breach rate", labelAr: "نسبة الخرق", align: "right" },
-    { key: "zeroClarificationRate", label: "Zero-clarif.", labelAr: "صفر-توضيح", align: "right" },
+  const cells: { label: string; labelAr: string; value: string; hint?: string }[] = [
+    {
+      label: "Tickets in this queue",
+      labelAr: "تذاكر في هذه القائمة",
+      value: String(groupItems.length),
+    },
+    {
+      label: "Open now",
+      labelAr: "مفتوحة الآن",
+      value: String(stats.open),
+      hint: ar ? "بانتظار مالك" : "waiting on an owner",
+    },
+    {
+      label: "Closed",
+      labelAr: "مغلقة",
+      value: String(stats.closed),
+    },
+    {
+      label: "Needed a round trip",
+      labelAr: "احتاجت رحلة توضيح",
+      value: String(stats.roundTrips),
+      hint: ar
+        ? "رد وعود مع الموظف"
+        : "back-and-forth with the employee",
+    },
+    {
+      label: "Reassigned",
+      labelAr: "أُعيد إسنادها",
+      value: String(stats.reassigned),
+    },
+    {
+      label: "Median age of open tickets",
+      labelAr: "وسيط عمر التذاكر المفتوحة",
+      value: stats.medianAge === null ? "—" : `${stats.medianAge.toFixed(0)}h`,
+    },
   ];
 
-  const SortIcon = ({ k }: { k: SortKey }) => {
-    if (sortKey !== k)
-      return <ArrowUpDown className="w-3 h-3 inline-block ml-1 opacity-50" strokeWidth={1.75} />;
-    return sortDir === "asc" ? (
-      <ChevronUp
-        className="w-3 h-3 inline-block ml-1"
-        strokeWidth={2}
-        style={{ color: "var(--brand-400)" }}
-      />
-    ) : (
-      <ChevronDown
-        className="w-3 h-3 inline-block ml-1"
-        strokeWidth={2}
-        style={{ color: "var(--brand-400)" }}
-      />
-    );
-  };
-
-  if (rows.length === 0) {
-    return (
-      <div className="ast-card-2 p-4">
-        <p className="text-[12px]" style={{ color: "var(--text-lo)" }}>
-          {locale === "ar"
-            ? "لا يوجد مالكو خدمات في هذه المجموعة بعد."
-            : "No service owners in this group yet."}
-        </p>
-      </div>
-    );
-  }
-
   return (
-    <div className="ast-card-2 overflow-hidden">
-      <div
-        className="flex items-center gap-2 p-3"
-        style={{ borderBottom: "1px solid var(--border-soft)" }}
-      >
-        <Award className="w-3.5 h-3.5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+    <div className="ast-card-2 p-4">
+      <div className="flex items-center gap-2 mb-3">
+        <BarChart3 className="w-3.5 h-3.5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
         <h3 className="text-[13px] font-semibold" style={{ color: "var(--text-hi)" }}>
-          {locale === "ar" ? "أداء المالكين" : "Owner performance"}
+          {ar ? "قياس القائمة" : "What this queue is doing"}
         </h3>
-        <span className="text-[11px] ml-auto" style={{ color: "var(--text-lo)" }}>
-          {locale === "ar" ? `${rows.length} مالكين` : `${rows.length} owners`}
-        </span>
       </div>
-      <Table>
-        <TableHeader>
-          <TableRow style={{ borderColor: "var(--border)" }}>
-            <TableHead
-              className="text-[11px] uppercase tracking-[0.10em]"
-              style={{ color: "var(--text-lo)" }}
-            >
-              {locale === "ar" ? "المالك" : "Owner"}
-            </TableHead>
-            {columns.map((c) => (
-              <TableHead
-                key={c.key}
-                className={cn(
-                  "text-[11px] uppercase tracking-[0.10em] cursor-pointer ast-focus select-none",
-                  c.align === "right" ? "text-right" : "text-left",
-                )}
-                style={{ color: "var(--text-lo)" }}
-                onClick={() => toggleSort(c.key)}
-              >
-                {locale === "ar" ? c.labelAr : c.label}
-                <SortIcon k={c.key} />
-              </TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {sorted.map((r) => {
-            const isTop = r.id === topPerformerId;
-            return (
-              <TableRow key={r.id} style={{ borderColor: "var(--border-soft)" }}>
-                <TableCell className="text-[13px]" style={{ color: "var(--text-hi)" }}>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-medium">{locale === "ar" ? r.nameAr : r.name}</span>
-                    {isTop && (
-                      <span
-                        className="inline-flex items-center gap-1 h-5 px-2 rounded-full text-[10px] font-medium"
-                        style={{
-                          background: "rgba(22,154,165,0.10)",
-                          color: "var(--brand-400)",
-                          border: "1px solid rgba(22,154,165,0.32)",
-                        }}
-                      >
-                        <Award className="w-2.5 h-2.5" strokeWidth={2} />
-                        {locale === "ar" ? "الأفضل" : "Top performer"}
-                      </span>
-                    )}
-                    <span className="text-[11px] block w-full" style={{ color: "var(--text-lo)" }}>
-                      {r.role}
-                    </span>
-                  </div>
-                </TableCell>
-                <TableCell
-                  className="text-[13px] tabular text-right"
-                  style={{ color: "var(--text-hi)" }}
-                  dir="ltr"
-                >
-                  {r.ticketsHandled}
-                </TableCell>
-                <TableCell
-                  className="text-[13px] tabular text-right"
-                  style={{ color: "var(--text-hi)" }}
-                  dir="ltr"
-                >
-                  {r.medianResolveHours.toFixed(0)}h
-                </TableCell>
-                <TableCell
-                  className="text-[13px] tabular text-right"
-                  style={{
-                    color:
-                      r.breachRate >= 15
-                        ? "var(--status-friction)"
-                        : r.breachRate >= 8
-                          ? "var(--status-watch)"
-                          : "var(--status-steady)",
-                  }}
-                  dir="ltr"
-                >
-                  {r.breachRate.toFixed(0)}%
-                </TableCell>
-                <TableCell
-                  className="text-[13px] tabular text-right"
-                  style={{
-                    color:
-                      r.zeroClarificationRate >= 80
-                        ? "var(--status-steady)"
-                        : r.zeroClarificationRate >= 60
-                          ? "var(--accent-500)"
-                          : "var(--status-watch)",
-                  }}
-                  dir="ltr"
-                >
-                  {r.zeroClarificationRate.toFixed(0)}%
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        {cells.map((c) => (
+          <div
+            key={c.label}
+            className="rounded-[10px] p-3"
+            style={{ background: "var(--surface-1)", border: "1px solid var(--border-soft)" }}
+          >
+            <p className="text-[10px] uppercase tracking-[0.10em]" style={{ color: "var(--text-lo)" }}>
+              {ar ? c.labelAr : c.label}
+            </p>
+            <p className="text-[18px] font-semibold tabular mt-1" style={{ color: "var(--text-hi)" }}>
+              {c.value}
+            </p>
+            {c.hint && (
+              <p className="text-[10px] mt-0.5" style={{ color: "var(--text-lo)" }}>
+                {c.hint}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+      <p className="text-[11px] mt-3" style={{ color: "var(--text-lo)" }}>
+        {ar
+          ? "يُقاس الطابور، لا الأشخاص. لا ترتّب هذه المنصة موظفين على لوحة أداء، ولا يُستخدم أي رقم هنا في تقييم أداء — وذلك محظور عند طبقة الاستعلام."
+          : "This measures the queue, not the people in it. ASTROLABE does not rank named staff on a performance board, and nothing here may be used in a performance review — the query layer blocks it."}
+      </p>
     </div>
   );
 }
@@ -2329,8 +2229,8 @@ function SlaDashboard({
       {/* Capacity declarations */}
       <CapacityDeclaration items={items} locale={locale} />
 
-      {/* Owner performance table */}
-      <OwnerPerfTable group={group} locale={locale} />
+      {/* The queue, measured — the work, never a leaderboard of people */}
+      <QueuePerformance items={items} group={group} locale={locale} />
     </section>
   );
 }
@@ -3141,9 +3041,15 @@ export function ServiceOwnerScreen() {
                 <span style={{ color: "var(--text-mid)" }}>
                   {" "}
                   {locale === "ar"
-                    ? "تذكرة احتاجت جولة توضيح"
-                    : "tickets needed a clarification round-trip"}
+                    ? "تذكرة اكتملت من أول مرة دون جولة توضيح"
+                    : "tickets were complete the first time"}
                 </span>
+                {/* The percentage beside this sentence is the
+                    ZERO-clarification rate — the share that needed NO round
+                    trip — so this sentence counts the same way. It used to
+                    describe the zero count as the number that needed
+                    clarification, which made "4 / 4 needed a round-trip" sit
+                    next to a green 100% and read as a contradiction. */}
               </p>
               <p className="text-[11px] mt-0.5" style={{ color: "var(--text-lo)" }}>
                 {locale === "ar"
@@ -3166,7 +3072,9 @@ export function ServiceOwnerScreen() {
               }}
               dir="ltr"
             >
-              {zeroClarificationRate.toFixed(0)}%
+              {/* With no requests in the queue there is no rate to report —
+                  "100%" would be a vacuous claim. */}
+              {totalFiltered > 0 ? `${zeroClarificationRate.toFixed(0)}%` : "—"}
             </p>
           </div>
         </div>
