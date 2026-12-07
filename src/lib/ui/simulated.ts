@@ -28,10 +28,7 @@ export interface SimulatedNote {
  * `subject` names what was not done — "sent", "scheduled", "saved" — so
  * the sentence is specific rather than a generic disclaimer.
  */
-export function simulatedNote(
-  ar: boolean,
-  subject: { en: string; ar: string },
-): string {
+export function simulatedNote(ar: boolean, subject: { en: string; ar: string }): string {
   return ar
     ? `محاكاة: ${subject.ar} — سُجّل في هذه الجلسة فقط، ولم يُرسل إلى أي نظام.`
     : `Prototype: ${subject.en} — recorded in this session only; nothing was sent to a system of record.`;

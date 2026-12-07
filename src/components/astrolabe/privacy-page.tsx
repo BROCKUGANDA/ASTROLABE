@@ -194,14 +194,11 @@ export function PrivacyPage() {
         return;
       }
       const data = (await response.json()) as { data?: { receipt?: string } };
-      toast.success(
-        isAr ? "تم تسجيل طلب التصحيح" : "Your correction request is recorded",
-        {
-          description: isAr
-            ? `رقم الإيصال: ${data.data?.receipt ?? ""}. سُجّل الطلب في سجل التدقيق مع اسمك — لكن لا توجد خانة إدارة خلف هذا الإيصال في هذا البناء، فاحتفظ به للمتابعة.`
-            : `Receipt ${data.data?.receipt ?? ""}. The request is recorded in the audit chain against your name, but there is no case-management queue behind it in this build — keep the receipt for follow-up.`,
-        },
-      );
+      toast.success(isAr ? "تم تسجيل طلب التصحيح" : "Your correction request is recorded", {
+        description: isAr
+          ? `رقم الإيصال: ${data.data?.receipt ?? ""}. سُجّل الطلب في سجل التدقيق مع اسمك — لكن لا توجد خانة إدارة خلف هذا الإيصال في هذا البناء، فاحتفظ به للمتابعة.`
+          : `Receipt ${data.data?.receipt ?? ""}. The request is recorded in the audit chain against your name, but there is no case-management queue behind it in this build — keep the receipt for follow-up.`,
+      });
     } catch (err) {
       toast.error("The request could not be recorded", {
         description: err instanceof Error ? err.message : undefined,

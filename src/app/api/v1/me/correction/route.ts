@@ -45,9 +45,10 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const receipt = `RC-${field.replace(/[^a-z0-9]+/gi, "-").toLowerCase().slice(0, 24)}-${Date.now()
-    .toString(36)
-    .slice(-6)}`;
+  const receipt = `RC-${field
+    .replace(/[^a-z0-9]+/gi, "-")
+    .toLowerCase()
+    .slice(0, 24)}-${Date.now().toString(36).slice(-6)}`;
 
   // The record of the request: who asked, for what, under which purpose, and
   // the receipt they were given.
