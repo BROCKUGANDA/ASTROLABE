@@ -7,6 +7,11 @@
 #
 #   SMOKE_PORT=3111 bash scripts/ci-smoke.sh  # start it on another port
 #
+# The port is 3199, not 3000: the pipeline runner is a self-hosted box that
+# already has a service on 3000, and a stale listener there once answered the
+# health check with a foreign body — so the suite failed on someone else's
+# server. The script now refuses to run when the port is already taken.
+#
 # The server under test is the standalone bundle — the same artefact the
 # container runs ("bun server.js" from .next/standalone). `next start` is not
 # what ships: it resolves modules from the full node_modules tree, so it can
@@ -23,12 +28,19 @@ set -uo pipefail
 BASE="${1:-}"
 STARTED=0
 LOG=/tmp/astrolabe-smoke-start.log
-SMOKE_PORT="${SMOKE_PORT:-3000}"
+SMOKE_PORT="${SMOKE_PORT:-3199}"
 
 if [ -z "$BASE" ]; then
   BASE="http://localhost:${SMOKE_PORT}"
   if [ ! -f .next/standalone/server.js ]; then
     echo "SMOKE FAIL: .next/standalone/server.js is missing — run 'bun run build' first"
+    exit 1
+  fi
+  # Never test a server this script did not start: a stale listener on the
+  # port answers the health check and the suite then judges someone else's
+  # process instead of the build.
+  if (exec 3<>/dev/tcp/127.0.0.1/"$SMOKE_PORT") 2>/dev/null; then
+    echo "SMOKE FAIL: port $SMOKE_PORT is already in use — refusing to test a server this script did not start"
     exit 1
   fi
   # NODE_ENV=production is what the container runs with: the bot gate and the
