@@ -2,8 +2,16 @@
 # CI/local production smoke test. Asserts behaviour on the BUILT server, not just
 # liveness — each check exists because a real defect once passed a green pipeline.
 #
-#   bash scripts/ci-smoke.sh                 # starts `bun run start`, tests it, stops it
+#   bash scripts/ci-smoke.sh                 # starts the built server, tests it, stops it
 #   bash scripts/ci-smoke.sh http://host:3200  # test an already-running server
+#
+#   SMOKE_PORT=3111 bash scripts/ci-smoke.sh  # start it on another port
+#
+# The server under test is the standalone bundle — the same artefact the
+# container runs ("bun server.js" from .next/standalone). `next start` is not
+# what ships: it resolves modules from the full node_modules tree, so it can
+# pass while the bundle that reaches production is broken, and since Next 16.4
+# it no longer serves the standalone output at all.
 #
 #   SMOKE_INSECURE_HTTP=1 bash scripts/ci-smoke.sh http://127.0.0.1:3101
 #     Staging runs the production image on a loopback HTTP port. The session
@@ -15,13 +23,21 @@ set -uo pipefail
 BASE="${1:-}"
 STARTED=0
 LOG=/tmp/astrolabe-smoke-start.log
+SMOKE_PORT="${SMOKE_PORT:-3000}"
 
 if [ -z "$BASE" ]; then
-  BASE=http://localhost:3000
-  bun run start > "$LOG" 2>&1 &
+  BASE="http://localhost:${SMOKE_PORT}"
+  if [ ! -f .next/standalone/server.js ]; then
+    echo "SMOKE FAIL: .next/standalone/server.js is missing — run 'bun run build' first"
+    exit 1
+  fi
+  # NODE_ENV=production is what the container runs with: the bot gate and the
+  # production CSP are part of what has to be exercised.
+  HOSTNAME=127.0.0.1 PORT="$SMOKE_PORT" NODE_ENV=production \
+    bun .next/standalone/server.js > "$LOG" 2>&1 &
   START_PID=$!
   STARTED=1
-  trap 'kill "$START_PID" 2>/dev/null || true; pkill -f "next start" 2>/dev/null || true' EXIT
+  trap 'kill "$START_PID" 2>/dev/null || true; pkill -f "standalone/server.js" 2>/dev/null || true' EXIT
 fi
 
 fail() { echo "SMOKE FAIL: $*"; [ "$STARTED" -eq 1 ] && tail -40 "$LOG"; exit 1; }
