@@ -41,7 +41,8 @@ import { enqueueJob, registerJobHandler, type EnqueueResult } from "@/lib/execut
 import type { JourneyEvent } from "@/lib/data/pack";
 import { employees, serviceRequests } from "@/lib/data/pack";
 import type { Classification } from "@/lib/integrations/contracts";
-import type { ConnectorMapping } from "@/lib/integrations/mapping";
+import { FIELD_OWNERSHIP } from "@/lib/integrations/contracts";
+import { mapToCanonical, readPath, type ConnectorMapping } from "@/lib/integrations/mapping";
 
 export type ConnectorKind =
   | "hris"
@@ -167,6 +168,8 @@ export interface ConnectorStatus {
   limits: ConnectorLimits;
   sync: ConnectorSyncSettings;
   classification: Classification;
+  /** The mapping from the upstream payload to the canonical contract. */
+  mapping: ConnectorMapping | null;
   lastSyncAt: string | null;
   lastAttemptAt: string | null;
   lastError: string | null;
@@ -456,6 +459,117 @@ export function classifyError(error: unknown): ConnectorErrorClass {
 }
 
 /* ────────────────────────────────────────────
+   Mapping (the field-mapping editor's server side)
+   ──────────────────────────────────────────── */
+
+export interface MappingIssue {
+  field: string;
+  detail: string;
+}
+
+/**
+ * Check a mapping against the canonical registry.
+ *
+ * A mapping may only name fields the contract declares, and it must not
+ * leave a required field unaccounted for. Both mistakes are caught here,
+ * before any upstream data is admitted.
+ */
+export function validateMapping(
+  mapping: ConnectorMapping,
+): { ok: boolean; issues: MappingIssue[] } {
+  const issues: MappingIssue[] = [];
+  const contract = FIELD_OWNERSHIP[mapping.kind];
+  if (!contract) {
+    return { ok: false, issues: [{ field: "kind", detail: "unknown canonical kind" }] };
+  }
+  if (!mapping.externalIdPath) {
+    issues.push({ field: "externalIdPath", detail: "the upstream id path is required" });
+  }
+  if (!mapping.externalSystem) {
+    issues.push({ field: "externalSystem", detail: "the upstream system name is required" });
+  }
+  const known = new Set(contract.map((f) => f.field));
+  const mapped = new Set<string>();
+  for (const rule of mapping.rules) {
+    if (!known.has(rule.field)) {
+      issues.push({
+        field: rule.field,
+        detail: `not part of the ${mapping.kind} contract`,
+      });
+      continue;
+    }
+    if (mapped.has(rule.field)) {
+      issues.push({ field: rule.field, detail: "mapped twice" });
+    }
+    mapped.add(rule.field);
+    if (!rule.constant && !rule.from) {
+      issues.push({ field: rule.field, detail: "no upstream path and no constant" });
+    }
+  }
+  for (const spec of contract) {
+    if (spec.required && !mapped.has(spec.field) && !["canonicalId", "externalRefs"].includes(spec.field)) {
+      issues.push({
+        field: spec.field,
+        detail: "required by the contract, so the mapping must place it",
+      });
+    }
+  }
+  return { ok: issues.length === 0, issues };
+}
+
+/**
+ * Store a mapping on a connector, after checking it.
+ *
+ * A rejected mapping is not stored: a connector that believes it has a
+ * mapping it does not have would fail on the next delivery, in production.
+ */
+export function setConnectorMapping(
+  id: string,
+  mapping: ConnectorMapping,
+): { ok: boolean; issues: MappingIssue[]; manifest: ConnectorManifest | null } {
+  const manifest = manifests.get(id);
+  if (!manifest) {
+    return { ok: false, issues: [{ field: "connector", detail: `unknown connector ${id}` }], manifest: null };
+  }
+  const validation = validateMapping(mapping);
+  if (!validation.ok) return { ok: false, issues: validation.issues, manifest: null };
+  manifest.mapping = mapping;
+  return { ok: true, issues: [], manifest };
+}
+
+/**
+ * Run a sample upstream payload through a mapping and show what it becomes.
+ *
+ * This is how an operator checks a mapping without waiting for the next
+ * real delivery: the sample is translated by the same code the sync uses.
+ */
+export function previewMapping(
+  mapping: ConnectorMapping,
+  payload: unknown,
+): {
+  ok: boolean;
+  record: ReturnType<typeof mapToCanonical>["record"];
+  issues: { field: string; detail: string }[];
+} {
+  const result = mapToCanonical(mapping, payload);
+  return { ok: result.ok, record: result.record, issues: result.issues };
+}
+
+/** The upstream paths a mapping reads, for the editor's summary. */
+export function mappingPaths(mapping: ConnectorMapping): string[] {
+  const paths = [mapping.externalIdPath];
+  for (const rule of mapping.rules) {
+    if (rule.from) paths.push(rule.from);
+  }
+  return paths.filter(Boolean);
+}
+
+/** Read one upstream value, so the editor can show what the payload holds. */
+export function sampleValue(payload: unknown, path: string): unknown {
+  return readPath(payload, path);
+}
+
+/* ────────────────────────────────────────────
    Status
    ──────────────────────────────────────────── */
 
@@ -493,6 +607,7 @@ export function listConnectors(): ConnectorStatus[] {
         watermark: null,
       },
       classification: manifest?.classification ?? "internal",
+      mapping: manifest?.mapping ?? null,
       lastSyncAt: h.lastSyncAt,
       lastAttemptAt: h.lastAttemptAt,
       lastError: h.lastError,
@@ -508,6 +623,20 @@ export function listConnectors(): ConnectorStatus[] {
 
 export function connectorById(id: string): SyncConnector | null {
   return connectors.get(id) ?? null;
+}
+
+/**
+ * Remove a connector from the registry.
+ *
+ * Used when a connector version is replaced — a revoked connector gives way
+ * to a new one with its own id — and by tests that register adapters of
+ * their own, so a test connector cannot leak into another test's view of
+ * the registry.
+ */
+export function unregisterConnector(id: string): boolean {
+  manifests.delete(id);
+  health.delete(id);
+  return connectors.delete(id);
 }
 
 /* ────────────────────────────────────────────

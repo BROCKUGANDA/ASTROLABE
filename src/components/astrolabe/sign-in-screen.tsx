@@ -43,8 +43,12 @@ import { CompassRose3D } from "@/components/three/compass";
 import { ConstellationBg } from "@/components/astrolabe/constellation-bg";
 
 export interface SignInScreenProps {
-  /** Called once the server has issued a session. */
-  onSignedIn: (result: { role: string; employeeId?: string }) => void;
+  /**
+   * Called once the server has issued a session. The console opens when this
+   * resolves — the screen waits for it, so it never sits in a loading state
+   * over a console that has not arrived.
+   */
+  onSignedIn: (result: { role: string; employeeId?: string }) => void | Promise<void>;
   /** Already-fetched deployment configuration, when the page has it. */
   config?: EntryConfig | null;
 }
@@ -133,7 +137,7 @@ export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
       );
       return;
     }
-    onSignedIn({ role: "employee", employeeId: personaId });
+    await onSignedIn({ role: "employee", employeeId: personaId });
   }
 
   async function enterConsole(consoleId: string) {
@@ -150,7 +154,7 @@ export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
       );
       return;
     }
-    onSignedIn({ role: consoleId });
+    await onSignedIn({ role: consoleId });
   }
 
   return (

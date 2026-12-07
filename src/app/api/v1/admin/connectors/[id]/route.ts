@@ -16,15 +16,19 @@ import { appendAudit } from "@/lib/privacy/audit";
 import {
   connectorManifest,
   listConnectors,
+  previewMapping,
   resetConnectorHealth,
   resumeConnector,
   revokeConnector,
   runConnectorSync,
   setConnectorCursor,
+  setConnectorMapping,
   suspendConnector,
   updateConnectorConfig,
   validateConnectorConfig,
+  validateMapping,
 } from "@/lib/connectors/framework";
+import type { ConnectorMapping } from "@/lib/integrations/mapping";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +40,9 @@ type Action =
   | "revoke"
   | "validate_config"
   | "update_config"
+  | "validate_mapping"
+  | "set_mapping"
+  | "preview_mapping"
   | "test"
   | "reset_cursor";
 
@@ -49,7 +56,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return error("E_NOT_FOUND", "Unknown connector.", 404, { retryable: false });
   }
 
-  let body: { action?: Action; config?: Record<string, unknown>; cursor?: string };
+  let body: {
+    action?: Action;
+    config?: Record<string, unknown>;
+    cursor?: string;
+    mapping?: ConnectorMapping;
+    payload?: unknown;
+  };
   try {
     body = (await req.json()) as typeof body;
   } catch {
@@ -106,6 +119,45 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       if (!outcome.ok) return error("E_FORBIDDEN", outcome.reason, 409);
       audit("revoked");
       return success(outcome.manifest);
+    }
+
+    case "validate_mapping": {
+      const mapping = body.mapping;
+      if (!mapping || typeof mapping !== "object") {
+        return error("E_VALIDATION", "A mapping is required.", 422, { retryable: false });
+      }
+      const validation = validateMapping(mapping);
+      audit(`mapping_valid=${validation.ok} issues=${validation.issues.length}`);
+      return success(validation);
+    }
+
+    case "set_mapping": {
+      const mapping = body.mapping;
+      if (!mapping || typeof mapping !== "object") {
+        return error("E_VALIDATION", "A mapping is required.", 422, { retryable: false });
+      }
+      const outcome = setConnectorMapping(id, mapping);
+      if (!outcome.ok) {
+        audit(`mapping_rejected issues=${outcome.issues.length}`);
+        return error("E_VALIDATION", "The mapping does not satisfy the contract.", 422, {
+          hint: outcome.issues.map((i) => `${i.field}: ${i.detail}`).join("; "),
+          retryable: false,
+        });
+      }
+      audit(`mapping_set kind=${mapping.kind} fields=${mapping.rules.length}`);
+      return success(outcome.manifest);
+    }
+
+    case "preview_mapping": {
+      const mapping = body.mapping ?? manifest.mapping;
+      if (!mapping) {
+        return error("E_VALIDATION", "This connector has no mapping to preview.", 422, {
+          retryable: false,
+        });
+      }
+      const preview = previewMapping(mapping, body.payload);
+      audit(`mapping_preview ok=${preview.ok}`);
+      return success(preview);
     }
 
     case "validate_config": {

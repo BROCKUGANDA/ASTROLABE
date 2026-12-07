@@ -36,6 +36,7 @@ import { useAppStore } from "@/lib/store/app-store";
 import {
   ensureSession,
   fetchEntryConfig,
+  fetchSession,
   invalidateSession,
   type ConsoleRole,
 } from "@/lib/session-client";
@@ -51,6 +52,7 @@ import { HrbpScreen } from "@/components/astrolabe/hrbp-screen";
 import { ManagerScreen } from "@/components/astrolabe/manager-screen";
 import { JudgeScreen } from "@/components/astrolabe/judge-screen";
 import { AdminScreen } from "@/components/astrolabe/admin-screen";
+import { IntegrationControlCentre } from "@/components/astrolabe/integration-control-centre";
 import { ServiceOwnerScreen } from "@/components/astrolabe/service-owner-screen";
 import { QuickActionOrb } from "@/components/astrolabe/quick-action-orb";
 import { Astrolabe3D } from "@/components/three/astrolabe";
@@ -141,6 +143,8 @@ export default function Home() {
   const activeSession = useAppStore((s) => s.session);
   const markSessionExpired = useAppStore((s) => s.markSessionExpired);
   const signOutAction = useAppStore((s) => s.signOut);
+  const adminView = useAppStore((s) => s.adminView);
+  const setAdminView = useAppStore((s) => s.setAdminView);
 
   /** Sign out from anywhere in the shell — the sheet, the profile, the door. */
   const signOutNow = useCallback(async () => {
@@ -155,8 +159,9 @@ export default function Home() {
 
   // What this deployment offers at the door: the sign-in methods, the
   // consoles, and whether this browser already holds a session.
-  const [entryConfig, setEntryConfig] =
-    useState<Awaited<ReturnType<typeof fetchEntryConfig>>>(null);
+  const [entryConfig, setEntryConfig] = useState<
+    Awaited<ReturnType<typeof fetchEntryConfig>>
+  >(null);
 
   // Which consoles this deployment offers. A deployment that has turned the
   // demo off shows no role picker at all: the identity provider decides who
@@ -250,17 +255,32 @@ export default function Home() {
     // Runs once: the gate opens or it does not.
   }, []);
   const handleSignedIn = useCallback(
-    (result: { role: string; employeeId?: string }) => {
+    async (result: { role: string; employeeId?: string }) => {
       const nextRole = (result.role as ConsoleRole) ?? "employee";
       if (nextRole !== role) setRole(nextRole);
       if (result.employeeId && result.employeeId !== employeeId) {
         setEmployee(result.employeeId);
       }
       setSession({ key: `${nextRole}:${result.employeeId ?? employeeId}`, state: "ready" });
+      // Adopt the server's own view of the session before opening the door.
+      // The console opens on the identity the server issued, not on the
+      // browser's optimism: if the server will not say who this is, the
+      // browser stays outside.
+      const info = await fetchSession();
+      if (info) {
+        setActiveSession({
+          id: info.id,
+          role: info.role,
+          name: info.name,
+          scope: info.scope,
+          expiresAt: info.expiresAt,
+          reauthAt: info.reauthAt,
+        });
+      }
       setGate("signed-in");
     },
-    [role, employeeId, setRole, setEmployee],
-  ); // ── the session clock ──
+    [role, employeeId, setRole, setEmployee, setActiveSession],
+  );  // ── the session clock ──
   // When the server's session expires, the console closes itself and returns
   // to the door rather than sitting on data it can no longer fetch. The
   // timeout is armed against the server's own expiry, not a guess.
@@ -271,12 +291,18 @@ export default function Home() {
       markSessionExpired();
       return;
     }
-    const timer = window.setTimeout(() => markSessionExpired(), Math.min(remaining, 2_147_483_647));
+    const timer = window.setTimeout(
+      () => markSessionExpired(),
+      Math.min(remaining, 2_147_483_647),
+    );
     return () => window.clearTimeout(timer);
   }, [activeSession, markSessionExpired]);
 
   // A signed-out or expired session is the door, whatever the gate thought.
-  const effectiveGate = sessionStatus === "signed-out" ? "signed-out" : gate;
+  // "unknown" is the only state that leaves the gate's own answer alone: it
+  // is what the page starts in, before the server has said anything.
+  const effectiveGate =
+    sessionStatus === "unknown" ? gate : sessionStatus === "active" ? gate : "signed-out";
 
   useEffect(() => {
     if (effectiveGate !== "signed-in") return;
@@ -321,21 +347,13 @@ export default function Home() {
         <div
           className="flex h-12 w-12 items-center justify-center rounded-full"
           style={{
-            background:
-              "radial-gradient(circle at 30% 30%, rgba(22,154,165,0.40), rgba(11,17,28,0.4))",
+            background: "radial-gradient(circle at 30% 30%, rgba(22,154,165,0.40), rgba(11,17,28,0.4))",
             border: "1px solid rgba(22,154,165,0.40)",
           }}
         >
-          <Compass
-            className="h-5 w-5 animate-spin"
-            strokeWidth={1.75}
-            style={{ color: "var(--brand-400)" }}
-          />
+          <Compass className="h-5 w-5 animate-spin" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
         </div>
-        <span
-          className="text-[10px] uppercase tracking-[0.2em]"
-          style={{ color: "var(--text-lo)" }}
-        >
+        <span className="text-[10px] uppercase tracking-[0.2em]" style={{ color: "var(--text-lo)" }}>
           ASTROLABE
         </span>
       </div>
@@ -447,6 +465,43 @@ export default function Home() {
             {/* Notifications bell */}
             <NotificationsBell />
 
+            {/* Admin workspace switch — the operations workspace and the
+                integration control centre are two views of the same console,
+                so the shell offers the choice rather than burying one of
+                them inside the other. */}
+            {role === "admin" && (
+              <div
+                className="ast-focus inline-flex h-9 items-center gap-1 rounded-full p-1"
+                style={{ background: "var(--surface-2)", border: "1px solid var(--border)" }}
+                role="group"
+                aria-label={locale === "ar" ? "مساحة الإدارة" : "Admin workspace"}
+              >
+                {(
+                  [
+                    { id: "operations", label: "Ops", labelAr: "العمليات" },
+                    { id: "integrations", label: "Integrations", labelAr: "التكامل" },
+                  ] as const
+                ).map((option) => {
+                  const active = adminView === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => setAdminView(option.id)}
+                      aria-pressed={active}
+                      className="ast-focus inline-flex h-7 items-center rounded-full px-3 text-[11px] font-medium whitespace-nowrap"
+                      style={{
+                        background: active ? "var(--brand-500)" : "transparent",
+                        color: active ? "var(--surface-0)" : "var(--text-mid)",
+                      }}
+                    >
+                      {locale === "ar" ? option.labelAr : option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Projector toggle */}
             <button
               onClick={toggleProjector}
@@ -527,65 +582,65 @@ export default function Home() {
 
         {/* Row 3: Role switcher + scenario picker (tablet and up) */}
         {showDemoPickers && (
-          <div className="hidden md:block border-t" style={{ borderColor: "var(--border-soft)" }}>
-            <div className="ast-scroll-x max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center gap-2 overflow-x-auto">
-              <span
-                className="text-[10px] uppercase tracking-[0.14em] mr-1 whitespace-nowrap shrink-0"
-                style={{ color: "var(--text-lo)" }}
-              >
-                {locale === "ar" ? "الوضع" : "Role"}
-              </span>
-              {visibleRoles.map((r) => {
-                const Icon = r.Icon;
-                const isActive = role === r.id;
-                return (
-                  <button
-                    key={r.id}
-                    onClick={() => setRole(r.id)}
-                    aria-pressed={isActive}
-                    className="ast-focus inline-flex items-center gap-2 h-8 px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-all"
-                    style={{
-                      background: isActive ? r.accent : "transparent",
-                      color: isActive ? "var(--surface-0)" : "var(--text-mid)",
-                      border: `1px solid ${isActive ? r.accent : "var(--border)"}`,
-                    }}
-                  >
-                    <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    {locale === "ar" ? r.labelAr : r.label}
-                  </button>
-                );
-              })}
+        <div className="hidden md:block border-t" style={{ borderColor: "var(--border-soft)" }}>
+          <div className="ast-scroll-x max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center gap-2 overflow-x-auto">
+            <span
+              className="text-[10px] uppercase tracking-[0.14em] mr-1 whitespace-nowrap shrink-0"
+              style={{ color: "var(--text-lo)" }}
+            >
+              {locale === "ar" ? "الوضع" : "Role"}
+            </span>
+            {visibleRoles.map((r) => {
+              const Icon = r.Icon;
+              const isActive = role === r.id;
+              return (
+                <button
+                  key={r.id}
+                  onClick={() => setRole(r.id)}
+                  aria-pressed={isActive}
+                  className="ast-focus inline-flex items-center gap-2 h-8 px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-all"
+                  style={{
+                    background: isActive ? r.accent : "transparent",
+                    color: isActive ? "var(--surface-0)" : "var(--text-mid)",
+                    border: `1px solid ${isActive ? r.accent : "var(--border)"}`,
+                  }}
+                >
+                  <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  {locale === "ar" ? r.labelAr : r.label}
+                </button>
+              );
+            })}
 
-              {/* Employee picker for judge/preview */}
-              {(role === "employee" || role === "judge") && (
-                <div className="ml-auto flex items-center gap-2 shrink-0">
-                  <span
-                    className="text-[10px] uppercase tracking-[0.14em] hidden sm:inline"
-                    style={{ color: "var(--text-lo)" }}
-                  >
-                    {locale === "ar" ? "السيناريو" : "Scenario"}
-                  </span>
-                  <select
-                    value={employeeId}
-                    onChange={(e) => setEmployee(e.target.value)}
-                    aria-label="Employee scenario"
-                    className="ast-focus h-8 px-3 rounded-full text-[11px] tabular"
-                    style={{
-                      background: "var(--surface-2)",
-                      border: "1px solid var(--border)",
-                      color: "var(--text-hi)",
-                    }}
-                  >
-                    {DEMO_PERSONAS.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.id} · {e.name} ({e.journey})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
+            {/* Employee picker for judge/preview */}
+            {(role === "employee" || role === "judge") && (
+              <div className="ml-auto flex items-center gap-2 shrink-0">
+                <span
+                  className="text-[10px] uppercase tracking-[0.14em] hidden sm:inline"
+                  style={{ color: "var(--text-lo)" }}
+                >
+                  {locale === "ar" ? "السيناريو" : "Scenario"}
+                </span>
+                <select
+                  value={employeeId}
+                  onChange={(e) => setEmployee(e.target.value)}
+                  aria-label="Employee scenario"
+                  className="ast-focus h-8 px-3 rounded-full text-[11px] tabular"
+                  style={{
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--border)",
+                    color: "var(--text-hi)",
+                  }}
+                >
+                  {DEMO_PERSONAS.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.id} · {e.name} ({e.journey})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
+        </div>
         )}
 
         {/* Row 3 (phones): the pill rows above are desktop-only. Seven tabs plus
@@ -593,54 +648,54 @@ export default function Home() {
             screen, so phones get one compact bar and a bottom tab bar. Both
             pickers stay native selects — the whole demo set remains reachable. */}
         {showDemoPickers && (
-          <div className="md:hidden border-t" style={{ borderColor: "var(--border-soft)" }}>
-            <div className="px-4 h-12 flex items-center gap-2">
-              <label htmlFor="mobile-role" className="sr-only">
-                {locale === "ar" ? "الوضع" : "Console role"}
-              </label>
-              <select
-                id="mobile-role"
-                value={role}
-                onChange={(e) => setRole(e.target.value as Role)}
-                className="ast-focus h-9 min-w-0 flex-1 rounded-full px-3"
-                style={{
-                  background: "var(--surface-2)",
-                  border: "1px solid var(--border)",
-                  color: "var(--text-hi)",
-                }}
-              >
-                {visibleRoles.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {locale === "ar" ? r.labelAr : r.label}
-                  </option>
-                ))}
-              </select>
-              {(role === "employee" || role === "judge") && (
-                <>
-                  <label htmlFor="mobile-scenario" className="sr-only">
-                    {locale === "ar" ? "السيناريو" : "Employee scenario"}
-                  </label>
-                  <select
-                    id="mobile-scenario"
-                    value={employeeId}
-                    onChange={(e) => setEmployee(e.target.value)}
-                    className="ast-focus h-9 min-w-0 flex-1 rounded-full px-3 tabular"
-                    style={{
-                      background: "var(--surface-2)",
-                      border: "1px solid var(--border)",
-                      color: "var(--text-hi)",
-                    }}
-                  >
-                    {DEMO_PERSONAS.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.name}
-                      </option>
-                    ))}
-                  </select>
-                </>
-              )}
-            </div>
+        <div className="md:hidden border-t" style={{ borderColor: "var(--border-soft)" }}>
+          <div className="px-4 h-12 flex items-center gap-2">
+            <label htmlFor="mobile-role" className="sr-only">
+              {locale === "ar" ? "الوضع" : "Console role"}
+            </label>
+            <select
+              id="mobile-role"
+              value={role}
+              onChange={(e) => setRole(e.target.value as Role)}
+              className="ast-focus h-9 min-w-0 flex-1 rounded-full px-3"
+              style={{
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                color: "var(--text-hi)",
+              }}
+            >
+              {visibleRoles.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {locale === "ar" ? r.labelAr : r.label}
+                </option>
+              ))}
+            </select>
+            {(role === "employee" || role === "judge") && (
+              <>
+                <label htmlFor="mobile-scenario" className="sr-only">
+                  {locale === "ar" ? "السيناريو" : "Employee scenario"}
+                </label>
+                <select
+                  id="mobile-scenario"
+                  value={employeeId}
+                  onChange={(e) => setEmployee(e.target.value)}
+                  className="ast-focus h-9 min-w-0 flex-1 rounded-full px-3 tabular"
+                  style={{
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--border)",
+                    color: "var(--text-hi)",
+                  }}
+                >
+                  {DEMO_PERSONAS.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
+        </div>
         )}
 
         {/* Degraded banner */}
@@ -728,7 +783,12 @@ export default function Home() {
         {sessionState === "ready" && role === "hrbp" && <HrbpScreen />}
         {sessionState === "ready" && role === "manager" && <ManagerScreen />}
         {sessionState === "ready" && role === "judge" && <JudgeScreen />}
-        {sessionState === "ready" && role === "admin" && <AdminScreen />}
+        {sessionState === "ready" && role === "admin" && adminView === "operations" && (
+          <AdminScreen />
+        )}
+        {sessionState === "ready" && role === "admin" && adminView === "integrations" && (
+          <IntegrationControlCentre />
+        )}
         {sessionState === "ready" && role === "service_owner" && <ServiceOwnerScreen />}
       </main>
 
@@ -1531,10 +1591,9 @@ function CommandPalette({
     .map((g) => ({
       ...g,
       actions: g.actions
-        .filter(
-          (a) =>
-            a.label.toLowerCase().includes(query.toLowerCase()) ||
-            a.hint.toLowerCase().includes(query.toLowerCase()),
+        .filter((a) =>
+          a.label.toLowerCase().includes(query.toLowerCase()) ||
+          a.hint.toLowerCase().includes(query.toLowerCase()),
         )
         .filter((a) =>
           g.group === (locale === "ar" ? "السيناريو" : "Scenario") ? showScenarios : true,

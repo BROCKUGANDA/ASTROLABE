@@ -28,6 +28,31 @@ Production note: with `ASTROLABE_ADMIN_TOKEN` / `ASTROLABE_JUDGE_KEY` unset
 on a production host, the admin and judge consoles are **closed**, not open.
 Set both keys (generated, held outside the repo) to operate them.
 
+### The door (how a session is opened)
+
+The console opens on a sign-in screen, not on data. What it offers is
+decided by the server (`GET /api/v1/auth/entry`), not by the browser:
+
+| Deployment state | What the door offers |
+|---|---|
+| Enterprise SSO configured (`ASTROLABE_SSO_START_URL`, `ASTROLABE_SSO_CERT_PEM`) | "Continue with single sign-on" |
+| Demo mode on (`ASTROLABE_DEMO_MODE=on`, the default outside production) | The synthetic personas and the demo consoles, clearly labelled "Demo environment · synthetic data" |
+| Demo mode off | SSO only; the synthetic sign-in endpoint refuses with 403 |
+
+- The demo consoles (Operations, Judge) are a second switch:
+  `ASTROLABE_DEMO_ADMIN=on` — on by default outside production, **off by
+  default in production**, because the operations console can edit the
+  service directory and publish workflow versions.
+- A demo console session is minted **server-side** (`POST
+  /api/v1/auth/console`). The browser holds no token for it: a secret in a
+  bundle is not a secret.
+- Signing out is explicit and audited: "sign out on this device" ends the
+  cookie only; "sign out everywhere" revokes every session the identity
+  holds, in every browser (`POST /api/v1/auth/session`).
+- The active session is server state. The browser keeps the view, the role
+  and the language between visits; it does not keep the fact that someone
+  was signed in.
+
 ### Operations workspace map
 
 The admin console is one workspace with a section rail (`src/lib/ops/sections.ts`),
@@ -44,6 +69,7 @@ not one long page. Everything below is reachable without a developer.
 | Analytics | Journey completion, SLA attainment, first-time completeness, reassignment, assistant grounding/abstention, dependency pressure, service workload, k≥5 suppression, explicit not-measured list | `src/lib/ops/analytics.ts`, `GET /api/v1/admin/analytics` |
 | Governance | Audit chain (with tamper drill), feature flags / kill switches, production-readiness checklist | `src/lib/privacy/audit.ts`, `GET /api/v1/admin/checklist` |
 | Integrations | Connector health, dry run / sync, execution queue and worker tick, circuit breakers, webhook contract | `src/lib/connectors/framework.ts`, `src/lib/execution/queue.ts` |
+| Integration Control Centre (header switch: **Ops / Integrations**) | Connector catalogue with lifecycle controls, capability matrix, the canonical field-ownership registry, the field-mapping editor, and the event monitor (outbox, admitted, dead letters) | `src/components/astrolabe/integration-control-centre.tsx`, `src/lib/integrations/*`, `GET /api/v1/admin/connectors*` |
 | Platform administration | Ingestion report, quarantine table, corpus version, deterministic replay, health endpoints | pack data, `POST /api/v1/admin/replay`, `/api/healthz`, `/api/readyz` |
 | Handover Centre | Ownership roster, training path, documentation index, live readiness checks, acceptance checklist | browser-local sign-off + the live endpoints above |
 
@@ -66,7 +92,6 @@ not one long page. Everything below is reachable without a developer.
    that row and the console says so.
 
 ### Connector and webhook operations
-
 - Webhooks arrive at `POST /api/v1/integrations/<connector>/webhook` with
   `x-astrolabe-signature: sha256=<hmac of "<timestamp>.<raw body>">` and
   `x-astrolabe-timestamp` (unix seconds, ±5 min). Configure the shared
@@ -91,8 +116,37 @@ not one long page. Everything below is reachable without a developer.
   five seconds; otherwise ticking is manual. Jobs survive a restart (the
   durable journal), and a job interrupted mid-run is re-delivered.
 
-### Kill switches and degraded modes
+### Integration Control Centre (directive §4, §6, §7)
 
+Open it from the header switch in the admin console: **Ops** ⇄
+**Integrations**. It is a separate workspace from the Operations one on
+purpose — the Operations workspace is about journeys in flight, the Control
+Centre is about the wires that feed them.
+
+| Surface | What it is | Backing surface |
+|---|---|---|
+| Connections | Every registered connector: mode (`simulated`/`live`), lifecycle state, auth scheme, the *name* of the environment variable that holds its secret (never the value), sync mode, cursor, watermark, freshness, last error with its classification, and the capabilities it offers. Actions: sync, dry run, test connection, suspend, resume, revoke — each one audited | `GET /api/v1/admin/connectors`, `POST /api/v1/admin/connectors/[id]` |
+| Capabilities | What the platform can do and which connection offers it; a capability nobody offers is an integration gap, made visible | `GET /api/v1/admin/connectors` → `capabilities` |
+| Data contracts | The canonical field registry: for every canonical kind, each field's owner, precedence, classification, sync direction, permitted purposes and freshness | `GET /api/v1/admin/connectors/contracts` |
+| Field mapping | The mapping editor: pick a connector and a canonical kind, place each upstream path onto a contract field, validate the mapping, preview a sample payload through the real mapper, then save it | `POST /api/v1/admin/connectors/[id]` → `validate_mapping` / `preview_mapping` / `set_mapping` |
+| Event monitor | What the pipeline has admitted, what the outbox is holding, and every dead letter with its reason | `GET /api/v1/admin/connectors/events` |
+
+Rules the surface enforces, so an operator does not have to remember them:
+
+- **An external id never becomes an internal id.** A canonical record
+  carries `externalRefs`; the canonical id is ASTROLABE's own and is stable
+  even when the source system renumbers its people.
+- **Field ownership is a lookup, not a debate.** When two systems disagree,
+  the owner of the field wins — not the newer arrival. ASTROLABE's own
+  derived state is never overwritten by anybody.
+- **A mapping that names a field outside the contract is refused**, and so
+  is a mapping that leaves a required field unplaced.
+- **Suspend is reversible; revoke is not.** A revoked connector is never
+  revived in place: reconnecting means registering a new version of it.
+- **A connector with a secret reference but no secret is disabled**, never
+  open.
+
+### Kill switches and degraded modes
 Admin → Feature flags / kill switches. Judge → degraded simulator rehearses
 L1 (model unavailable → verbatim quotes), L2 (retrieval unavailable →
 curated answers + handoffs), L3 (downstream degraded → queued, not lost),

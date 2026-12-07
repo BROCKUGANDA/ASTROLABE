@@ -60,6 +60,12 @@ export type SyncDirection = "inbound" | "outbound" | "bidirectional" | "none";
 export interface FieldOwnership {
   /** The canonical field name. */
   field: string;
+  /**
+   * The type of the value. Registry fields are strings unless a kind says
+   * otherwise; the type is what lets admission reject a number where a name
+   * belongs.
+   */
+  type?: "string" | "boolean" | "number";
   /** The system that owns the truth for this field. */
   owner: SystemKind;
   /**
@@ -489,9 +495,9 @@ export const FIELD_OWNERSHIP: Record<CanonicalKind, FieldOwnership[]> = {
       owner: "astrolabe",
       precedence: 100,
       classification: "internal",
-      syncDirection: "bidirectional",
+      syncDirection: "outbound",
       purposes: ["service_delivery"],
-      freshness: "Written by ASTROLABE; delivery confirmed by the channel.",
+      freshness: "Written by ASTROLABE; delivery is confirmed on the dispatch record.",
       required: true,
     },
     {
@@ -638,7 +644,12 @@ export interface CanonicalRecord {
 
 export interface ValidationIssue {
   field: string;
-  code: "required" | "type" | "classification" | "unknown_field" | "external_refs";
+  code:
+    | "required"
+    | "type"
+    | "classification"
+    | "unknown_field"
+    | "external_refs";
   detail: string;
 }
 
@@ -659,6 +670,13 @@ function typeMatches(expected: "string" | "boolean" | "number", value: unknown):
   if (expected === "boolean") return typeof value === "boolean";
   return typeof value === "number" && Number.isFinite(value);
 }
+
+/**
+ * The fields a record carries around its payload: the canonical id and the
+ * external references. They live on the record, not inside `fields`, so the
+ * validator checks them there and skips them in the field loop.
+ */
+const ENVELOPE_FIELDS = new Set(["canonicalId", "externalRefs"]);
 
 /**
  * Validate a payload against a canonical contract.
@@ -688,23 +706,28 @@ export function validateCanonical(
     });
   }
 
-  if (!Array.isArray(payload.externalRefs) || payload.externalRefs.length === 0) {
-    issues.push({
-      field: "externalRefs",
-      code: "external_refs",
-      detail:
-        "At least one external reference is required: an inbound record without a source is not traceable.",
-    });
-  } else {
-    for (const ref of payload.externalRefs as unknown[]) {
-      const r = ref as Partial<ExternalRef>;
-      if (!r || typeof r.system !== "string" || typeof r.externalId !== "string") {
-        issues.push({
-          field: "externalRefs",
-          code: "external_refs",
-          detail: "Each reference needs a system and an external id.",
-        });
-        break;
+  // A kind that declares no external references (a notification ASTROLABE
+  // wrote itself) needs none; a kind that declares them needs a valid one.
+  const declaresRefs = contract.some((f) => f.field === "externalRefs");
+  if (declaresRefs) {
+    if (!Array.isArray(payload.externalRefs) || payload.externalRefs.length === 0) {
+      issues.push({
+        field: "externalRefs",
+        code: "external_refs",
+        detail:
+          "At least one external reference is required: an inbound record without a source is not traceable.",
+      });
+    } else {
+      for (const ref of payload.externalRefs as unknown[]) {
+        const r = ref as Partial<ExternalRef>;
+        if (!r || typeof r.system !== "string" || typeof r.externalId !== "string") {
+          issues.push({
+            field: "externalRefs",
+            code: "external_refs",
+            detail: "Each reference needs a system and an external id.",
+          });
+          break;
+        }
       }
     }
   }
@@ -713,6 +736,7 @@ export function validateCanonical(
   const known = new Set(contract.map((f) => f.field));
 
   for (const spec of contract) {
+    if (ENVELOPE_FIELDS.has(spec.field)) continue;
     const value = fields[spec.field];
     if (value === undefined || value === null || value === "") {
       if (spec.required) {
@@ -724,11 +748,8 @@ export function validateCanonical(
       }
       continue;
     }
-    const expected = typeof value;
-    if (
-      (expected === "string" || expected === "boolean" || expected === "number") &&
-      !typeMatches(expected, value)
-    ) {
+    const expected = spec.type ?? "string";
+    if (!typeMatches(expected, value)) {
       issues.push({
         field: spec.field,
         code: "type",
@@ -779,6 +800,9 @@ export function contractClassification(kind: CanonicalKind): Classification {
  * registry has no owner — which is how a mapping that invents a field is
  * caught.
  */
-export function fieldOwner(kind: CanonicalKind, field: string): FieldOwnership | null {
+export function fieldOwner(
+  kind: CanonicalKind,
+  field: string,
+): FieldOwnership | null {
   return FIELD_OWNERSHIP[kind].find((f) => f.field === field) ?? null;
 }

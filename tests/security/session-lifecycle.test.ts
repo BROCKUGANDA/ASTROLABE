@@ -121,3 +121,46 @@ describe("the client keeps no session of its own", () => {
     expect(route).toContain("sameSite");
   });
 });
+
+describe("the door opens on the server's answer, not on the browser's", () => {
+  /**
+   * This is a regression test for a bug that made the whole console
+   * unreachable: the page opened the gate when the sign-in screen said so,
+   * but the store's session status was still "signed-out", so the gate was
+   * overridden and the sign-in screen never left the screen. Signing in
+   * worked and nothing happened.
+   */
+  test("the store records an active session when one is issued", async () => {
+    const { useAppStore } = await import("../../src/lib/store/app-store");
+    const before = useAppStore.getState().sessionStatus;
+    useAppStore.getState().setSession({
+      id: "session-1",
+      role: "employee",
+      name: "Maria Santos",
+      scope: ["E-1042"],
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    expect(useAppStore.getState().sessionStatus).toBe("active");
+    useAppStore.getState().setSession(null);
+    expect(useAppStore.getState().sessionStatus).toBe("signed-out");
+    useAppStore.setState({ sessionStatus: before });
+  });
+
+  test("the page adopts the server's session before it opens the gate", async () => {
+    const { readFileSync } = await import("node:fs");
+    const page = readFileSync("src/app/page.tsx", "utf8");
+    const handler = page.slice(page.indexOf("const handleSignedIn"));
+    // The sign-in handler asks the server who this browser is, and stores
+    // that answer — the gate is not opened on the browser's optimism.
+    expect(handler.slice(0, 1200)).toContain("fetchSession");
+    expect(handler.slice(0, 1200)).toContain("setActiveSession");
+    // And a status that is not "active" means the door, not the console.
+    expect(page).toContain('sessionStatus === "active" ? gate : "signed-out"');
+  });
+
+  test("the sign-in screen waits for the console to open", async () => {
+    const { readFileSync } = await import("node:fs");
+    const signIn = readFileSync("src/components/astrolabe/sign-in-screen.tsx", "utf8");
+    expect(signIn).toContain("await onSignedIn(");
+  });
+});

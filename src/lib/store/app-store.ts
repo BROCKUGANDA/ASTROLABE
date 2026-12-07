@@ -43,6 +43,13 @@ export interface AppState {
   hrbpView: "queue" | "employee" | "stalls" | "mobility";
   managerView: "cohort" | "my_steps" | "compare";
   judgeView: "scenarios" | "trace" | "degraded" | "backtest";
+  /**
+   * Which workspace the admin console shows: the operations workspace, or
+   * the integration control centre. Kept here rather than inside the
+   * admin screen so the shell can offer the switch without the two
+   * surfaces knowing about each other.
+   */
+  adminView: "operations" | "integrations";
 
   // Display prefs
   projectorMode: boolean;
@@ -96,6 +103,8 @@ export interface AppState {
   setHrbpView: (v: AppState["hrbpView"]) => void;
   setManagerView: (v: AppState["managerView"]) => void;
   setJudgeView: (v: AppState["judgeView"]) => void;
+  /** Switch between the operations workspace and the integration centre. */
+  setAdminView: (v: AppState["adminView"]) => void;
   toggleProjector: () => void;
   toggleReducedMotion: () => void;
   toggleTheme: () => void;
@@ -122,6 +131,7 @@ export const useAppStore = create<AppState>()(
       hrbpView: "queue",
       managerView: "cohort",
       judgeView: "scenarios",
+      adminView: "operations",
       projectorMode: false,
       reducedMotion: false,
       theme: "dark",
@@ -161,6 +171,7 @@ export const useAppStore = create<AppState>()(
       setHrbpView: (v) => set({ hrbpView: v }),
       setManagerView: (v) => set({ managerView: v }),
       setJudgeView: (v) => set({ judgeView: v }),
+      setAdminView: (v) => set({ adminView: v }),
       toggleProjector: () => set((s) => ({ projectorMode: !s.projectorMode })),
       toggleReducedMotion: () => set((s) => ({ reducedMotion: !s.reducedMotion })),
       toggleTheme: () => set((s) => ({ theme: s.theme === "dark" ? "light" : "dark" })),

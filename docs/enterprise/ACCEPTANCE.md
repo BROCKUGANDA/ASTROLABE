@@ -17,14 +17,25 @@ the architecture doc names the swap point.
 | 8 | No manager receives prohibited fields | Working | Manager payload type has no sentiment/score field; serialisation guard `assertNotUsedForPerformance`; negative authority tests |
 | 9 | Operators administer without code | Working (bounded) | Operations workspace with eleven sections: Operations Centre, workflow editor, work queues, versioned service directory, policy administration, Event Centre, analytics, governance, integrations, platform administration, Handover Centre — all via guarded APIs + Admin console. Durable when `ASTROLABE_PERSISTENCE=prisma`: registries/audit/event log/directory write through to `DurableRecord` and rehydrate on boot, published map re-applied (HANDOVER §2) |
 | 10 | Workflow changes versioned and reversible | Working | `ops/workflows.ts`: snapshot hash per version, supersede/rollback states, full history; simulation before approval; rollback hot-swaps the prior version back live (proven in `tests/ops/hotswap.test.ts`) |
-| 11 | Failed integrations visible and recoverable | Working (framework) / Simulated (adapters) | Webhook receiver with HMAC-SHA256 + replay window; idempotent admission; `id_conflict` + malformed → dead-letter with reason codes; `admin.events` + Operations Centre surface it; reference HRIS/ITSM adapters are offline and labelled `simulated`. No live Emirates tenant is connected |
-| 12 | Existing tests continue to pass | Working | 331 tests green (`bun test tests/`), including the pre-existing engine/privacy/contract suites, `tests/ops/*` (dashboard, workflow, policy, event ingestion, execution, federation, directory registry, Event Centre, analytics, **owner availability and cover routing**) and `tests/persistence/*`, plus `tests/requests/lifecycle.test.ts` (the request lifecycle log); also a two-process Prisma restart proof; `bun run verify` = typecheck + lint + tests + backtest + production build |
+| 11 | Failed integrations visible and recoverable | Working (framework) / Simulated (adapters) | Webhook receiver with HMAC-SHA256 + replay window; idempotent admission; `id_conflict` + malformed → dead-letter with reason codes; `admin.events` + Operations Centre surface it; reference HRIS/ITSM adapters are offline and labelled `simulated`. **Extended** by the Integration Control Centre: connector lifecycle (suspend reversible / revoke terminal), capability matrix, canonical field-ownership registry, field-mapping editor (validate / preview / save), and an event monitor over the outbox, admitted events and dead letters. No live Emirates tenant is connected |
+| 12 | Existing tests continue to pass | Working | 415 tests green (`bun test tests/`), including the pre-existing engine/privacy/contract suites, `tests/ops/*` (dashboard, workflow, policy, event ingestion, execution, federation, directory registry, Event Centre, analytics, **owner availability and cover routing**) and `tests/persistence/*`, plus `tests/requests/lifecycle.test.ts` (the request lifecycle log); also a two-process Prisma restart proof; `bun run verify` = typecheck + lint + tests + backtest + production build |
 | 13 | Demo distinguishes working vs simulated | Working | README §4 "What is real and what is simulated"; this matrix; in-product labels on simulated surfaces |
 | 14 | Enterprise handover documentation complete | Working | `docs/enterprise/HANDOVER.md` + `ARCHITECTURE-INTEGRATIONS-SECURITY.md` + this file: admin manual, workflow/policy/service-owner guides, integrations, API, RBAC, data dictionary, runbooks, security, backup/recovery, release, incident response, training, checklist |
 
 ## Directive sections implemented in this build
 
 - §3 employee workspace, §4 onboarding — pre-existing, preserved.
+- §4 canonical data model — **new**: `src/lib/integrations/contracts.ts`
+  (the field-ownership registry: every canonical field has an owner, a
+  precedence, a classification, a permitted purpose and a sync direction),
+  `src/lib/integrations/mapping.ts` (external-id / canonical-id binding that
+  refuses a second claim on one external id; source-of-truth resolution
+  where the OWNER of a field wins over a newer arrival, and ASTROLABE's own
+  derived state is never overwritten) and `src/lib/integrations/events.ts`
+  (versioned event envelope, outbox with bounded retry and dead-letter,
+  replay guard that lets an irreversible side effect be claimed once). An
+  external id never becomes an internal id, and a payload that does not
+  satisfy its contract is rejected with a reason rather than repaired.
 - §5 mobility — the journey map, signals and employee surfaces are
   pre-existing; **extended** with a mobility case engine
   (`src/lib/mobility/cases.ts`): employee-initiated cases with eligibility
@@ -44,6 +55,13 @@ the architecture doc names the swap point.
 - §6 Event Centre — **new**: one searchable stream joining the audit chain, journey event log, request ledger, escalation store, execution queue and connector dead-letter, with per-row provenance/integrity, correlation and causation links, permission-aware detail (secrets redacted) and a deterministic, side-effect-free replay preview (`src/lib/ops/event-centre.ts`, `GET/POST /api/v1/admin/event-centre`).
 - §7 AI/policy — pre-existing citation/abstention/RTL; **extended**: policy
   lifecycle registry with effective-window enforcement in retrieval (§8C).
+- §7 event infrastructure — **new**: the integration event envelope
+  (`schemaVersion`, `eventId`, `source`, `aggregateId`, `tenantId`,
+  `correlationId`, `causationId`, `actor`, `payloadClassification`), an
+  outbox that publishes at least once with a bounded backoff and a
+  dead-letter, and a replay guard so a replayed event cannot duplicate an
+  irreversible external effect. The engine consumes journey events through
+  the existing idempotent seam; the envelope sits above it.
 - §8A operations dashboard — **new**: `GET /api/v1/admin/ops` + Operations
   Centre card in Admin.
 - §8 analytics workspace — **new**: `GET /api/v1/admin/analytics` + the
@@ -114,7 +132,12 @@ the architecture doc names the swap point.
   `tests/contracts/route-authority.test.ts` pins the 401/403 boundaries.
 - §11 design system — pre-existing; new Operations Centre card follows the
   same tokens, RTL, and loading/error/retry states.
-- §12 testing — **extended** with `tests/ui/responsive-rtl.test.ts` (static
+- §12 testing — **extended** with `tests/integrations/*`
+  (contracts, external-id mapping and source-of-truth resolution, the event
+  envelope / outbox / replay guard, connector lifecycle, configuration
+  validation and error classification), `tests/security/public-entry.test.ts`
+  and `tests/security/session-lifecycle.test.ts` (the door, sign-out scope and
+  the session-adoption regression that keeps the console reachable), and `tests/ui/responsive-rtl.test.ts` (static
   contract for the phone/tablet shell, safe areas, mobile input zoom, RTL
   direction, reduced motion and pointer-gated hover — guards the §11
   responsive layer against silent removal), `tests/ops/` (dashboard determinism,
@@ -128,6 +151,21 @@ the architecture doc names the swap point.
   live readiness checks against the real endpoints, and the nine-item
   acceptance checklist with browser-local sign-off).
 
+## Public-readiness pass (a separate directive, not part of §§3–§14)
+
+The platform was made publishable: a visitor arrives at a sign-in screen
+instead of a console, the synthetic demo is preserved and labelled, and no
+internal number is shown to anyone.
+
+| Item | Status | Evidence |
+|---|---|---|
+| A normal sign-in screen | Working | `src/components/astrolabe/sign-in-screen.tsx`: enterprise SSO when configured, otherwise a clearly labelled synthetic demo; the server decides what is offered (`GET /api/v1/auth/entry`), and synthetic sign-in is refused (403) when `ASTROLABE_DEMO_MODE=off` |
+| Sign-out | Working | "sign out on this device" (cookie only) and "sign out everywhere" (revokes every session the identity holds); both audited; the console returns to the door |
+| Session and state management | Working | the active session is server state held in the store and never persisted to localStorage; the page adopts the server's answer before the gate opens; an expired session closes the console (`tests/security/session-lifecycle.test.ts`) |
+| 3D instrument | Working | `src/components/three/compass.tsx`: a brass compass rose with a graduated scale and a needle that hunts to a bearing, with a CSS fallback, a shared device-pixel-ratio policy and a container-fit guarantee; the astrolabe itself is unchanged |
+| No version or invented-metric strings in front of an employee | Working | the footer states what the environment is instead ("Synthetic only", "Signed in as …", "Audit recording"); pinned by `tests/ui/public-surface.test.ts` |
+| Integration Control Centre | Working | `src/components/astrolabe/integration-control-centre.tsx` — connections, capabilities, data contracts, field mapping, event monitor; every action hits a guarded, audited endpoint |
+
 ## Latest verification run — 2026-12-07
 
 Run against the working tree, not a claim carried forward from an earlier build:
@@ -136,7 +174,7 @@ Run against the working tree, not a claim carried forward from an earlier build:
 |---|---|---|
 | Type check | `bun run typecheck` | exit 0 |
 | Lint | `bun run lint` | exit 0 |
-| Unit / integration | `bun test tests/` | 331 pass, 0 fail (2032 assertions, 33 files) |
+| Unit / integration | `bun test tests/` | 415 pass, 0 fail (2596 assertions, 40 files) |
 | Backtest | `bun run backtest` | SCORECARD: PASS (replay determinism identical across 3 processes, 20/20 claims cited, 11/11 must-abstain abstained, 0 non-escalating scenarios escalated, p95 1.8ms) |
 | Production build | `bun run build` | exit 0, standalone bundle assembled |
 | Bundle secret scan | `bash scripts/ci-bundle-scan.sh` | clean |
