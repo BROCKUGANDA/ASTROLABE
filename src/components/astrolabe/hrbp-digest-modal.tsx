@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { useAppStore } from "@/lib/store/app-store";
+import { simulatedNote } from "@/lib/ui/simulated";
 import { cn } from "@/lib/utils";
 import { format, subDays } from "date-fns";
 import { NOW as PACK_NOW } from "@/lib/data/pack";
@@ -228,12 +229,19 @@ export function HrbpDigestModal({ open, onOpenChange }: HrbpDigestModalProps) {
   const handleEmail = async () => {
     setEmailing(true);
     try {
-      // Prototype — there's no email API. Just simulate the send.
+      // There is no mail service behind this in the build, so the digest is
+      // not sent. The toast says so instead of claiming a delivery.
       await new Promise((r) => setTimeout(r, 380));
       toast.success(
         locale === "ar"
-          ? "أُرسل الملخّص إلى fatima.hrbp@astrolabe.internal"
-          : "Digest sent to fatima.hrbp@astrolabe.internal",
+          ? "أُعِدّ الملخّص لـ fatima.hrbp@astrolabe.internal"
+          : "Digest prepared for fatima.hrbp@astrolabe.internal",
+        {
+          description: simulatedNote(locale === "ar", {
+            en: "no email is dispatched",
+            ar: "لا يُرسَل أي بريد",
+          }),
+        },
       );
     } catch (e) {
       toast.error(locale === "ar" ? "تعذّر الإرسال" : "Couldn't send the digest", {
@@ -251,6 +259,12 @@ export function HrbpDigestModal({ open, onOpenChange }: HrbpDigestModalProps) {
         locale === "ar"
           ? "تمت جدولة الملخّص الأسبوعي — كل اثنين 09:00 آسيا/دبي"
           : "Weekly digest scheduled for Mondays at 09:00 Asia/Dubai",
+        {
+          description: simulatedNote(locale === "ar", {
+            en: "no scheduler runs behind it",
+            ar: "لا يُصَل مُجدول خلفه",
+          }),
+        },
       );
     } else {
       toast.success(locale === "ar" ? "أُلغت جدولة الملخّص" : "Weekly digest schedule cleared");

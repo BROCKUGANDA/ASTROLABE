@@ -224,8 +224,25 @@ export function ProfileScreen() {
             </span>
           </div>
         </div>
+        {/*
+          There is no edit form, so there is no Edit button that opens one.
+          What is true is that these details are owned by the organisation's
+          own systems (the identity provider and the HRIS), so the honest
+          affordance is a link to the named human who can change them.
+        */}
         <button
-          onClick={() => toast.success(ar ? "فتح التحرير" : "Edit mode opening…")}
+          onClick={() =>
+            toast(
+              ar
+                ? "تُدار بياناتك من أنظمة مؤسستك"
+                : "Your details are maintained by your organisation",
+              {
+                description: ar
+                  ? "يعرض ASTROLABE نسخة من نظام الموارد البشرية ومزوّد الهوية. لطلب تغيير، تواصل مع شريك الموارد البشرية."
+                  : "ASTROLABE shows a copy from your HRIS and your identity provider. Ask your HR business partner to change them.",
+              },
+            )
+          }
           className="ast-focus inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[12px] font-medium shrink-0"
           style={{
             background: "var(--surface-2)",
@@ -234,7 +251,7 @@ export function ProfileScreen() {
           }}
         >
           <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span className="hidden sm:inline">{ar ? "تحرير" : "Edit"}</span>
+          <span className="hidden sm:inline">{ar ? "مصدر البيانات" : "Where this comes from"}</span>
         </button>
       </motion.div>
 

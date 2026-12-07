@@ -1,0 +1,108 @@
+/**
+ * The buttons an employee or an operator can press.
+ *
+ * The public-readiness pass removed invented numbers from the console. This
+ * file pins the other half of that promise: the ACTIONS. A toast that says
+ * "saved", "sent" or "scheduled" is a claim about the world, and this build
+ * must never make a claim it cannot back.
+ *
+ * The rules being pinned:
+ *   - the employee's own actions (export, correct, dispute) go to a real
+ *     endpoint and report what the server said;
+ *   - a button that opens nothing is removed rather than left as a stub;
+ *   - a simulated action says so in the same breath as its success message.
+ *
+ * These are STATIC assertions over the shipped source. They cannot prove a
+ * request succeeds — that needs a running server — but they fail loudly when
+ * a later edit turns a real action back into a stub.
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+
+const me = read("src/components/astrolabe/me-screen.tsx");
+const ask = read("src/components/astrolabe/ask-screen.tsx");
+const privacy = read("src/components/astrolabe/privacy-page.tsx");
+const profile = read("src/components/astrolabe/profile-screen.tsx");
+const manager = read("src/components/astrolabe/manager-screen.tsx");
+const serviceOwner = read("src/components/astrolabe/service-owner-screen.tsx");
+const digest = read("src/components/astrolabe/hrbp-digest-modal.tsx");
+const admin = read("src/components/astrolabe/admin-screen.tsx");
+const simulated = read("src/lib/ui/simulated.ts");
+
+describe("the employee's own actions reach a real endpoint", () => {
+  test("a printable copy is fetched and downloaded, not announced", () => {
+    // The old button said "Export as PDF" and produced nothing.
+    expect(me).toContain("/api/v1/me/data?format=print");
+    expect(me).toContain("URL.createObjectURL");
+    expect(me).not.toContain("Export as PDF");
+    expect(me).toContain("Printable copy");
+  });
+
+  test("a correction request is posted and answered with a receipt", () => {
+    expect(privacy).toContain("/api/v1/me/correction");
+    expect(privacy).toContain("receipt");
+  });
+
+  test("a disputed answer is posted and answered with an answer id", () => {
+    expect(ask).toContain("/api/v1/ask/report");
+    expect(ask).toContain("answerId");
+  });
+});
+
+describe("no button that goes nowhere", () => {
+  test("the profile's edit stub is gone", () => {
+    // It used to toast "Edit mode opening…" and open nothing.
+    expect(profile).not.toContain("Edit mode opening");
+    expect(profile).not.toContain("فتح التحرير");
+  });
+
+  test("there are no empty click handlers and no dead anchors", () => {
+    const surfaces = [me, ask, privacy, profile, manager, serviceOwner, digest, admin];
+    for (const surface of surfaces) {
+      expect(surface).not.toMatch(/onClick=\{\(\) => \{\}\}/);
+      expect(surface).not.toContain('href="#"');
+    }
+  });
+});
+
+describe("a simulated action says so", () => {
+  test("the shared note names the prototype plainly", () => {
+    expect(simulated).toContain("Prototype:");
+    expect(simulated).toContain("محاكاة:");
+    expect(simulated).toContain("nothing was sent to a system of record");
+  });
+
+  test("the actions that only change this session carry the note", () => {
+    // Manager: a completed step, a saved outline, a sent summary, a nudge.
+    expect(manager).toContain("simulatedNote");
+    // Service owner: weekly capacity, notification preferences.
+    expect(serviceOwner).toContain("simulatedNote");
+    // HRBP: a digest that has no mail service behind it.
+    expect(digest).toContain("simulatedNote");
+  });
+
+  test("the digest no longer claims a delivery", () => {
+    expect(digest).not.toContain("Digest sent to");
+    expect(digest).not.toContain("أُرسل الملخّص إلى");
+  });
+
+  test("the admin's platform buttons describe what actually happens", () => {
+    expect(admin).not.toContain("Pack re-ingested");
+    expect(admin).not.toContain("Corpus re-indexed");
+    expect(admin).not.toContain("Hashes regenerated");
+    // …and the drill can be repaired, because the chain is really re-linked.
+    expect(admin).toContain("relinkChain");
+  });
+});
+
+describe("the privacy page does not promise a reply it cannot deliver", () => {
+  test("no 48-hour promise", () => {
+    expect(privacy).not.toContain("within 48 hours");
+    expect(privacy).not.toContain("خلال 48 ساعة");
+  });
+});

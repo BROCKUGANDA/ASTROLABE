@@ -54,6 +54,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
+import { simulatedNote } from "@/lib/ui/simulated";
 import { StatusChip, SlaChip, CitationChip } from "@/components/astrolabe/widgets";
 import { INTAKE_SCHEMAS, type IntakeSchema, type IntakeField } from "@/lib/actions/actions";
 import type { RequestType, Employee } from "@/lib/data/pack";
@@ -1497,8 +1498,8 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
       await new Promise((r) => setTimeout(r, 280));
       toast.success(ar ? "حُفظت الطاقة الأسبوعية" : "Weekly capacity saved", {
         description: ar
-          ? `الطاقة: ${totalCapacity} · ملتزم: ${totalCommitted} · متاح: ${totalAvailable}`
-          : `Capacity ${totalCapacity} · committed ${totalCommitted} · available ${totalAvailable}`,
+          ? `الطاقة: ${totalCapacity} · ملتزم: ${totalCommitted} · متاح: ${totalAvailable}. ${simulatedNote(true, { en: "not saved to a system of record", ar: "لم يُحفظ في نظام مرجعي" })}`
+          : `Capacity ${totalCapacity} · committed ${totalCommitted} · available ${totalAvailable}. ${simulatedNote(false, { en: "not saved to a system of record", ar: "لم يُحفظ في نظام مرجعي" })}`,
       });
     } catch (e) {
       toast.error(ar ? "تعذّر الحفظ" : "Couldn't save", {
@@ -2460,8 +2461,8 @@ function NotificationPreferencesPanel({ locale }: { locale: "en" | "ar" }) {
         {
           description:
             locale === "ar"
-              ? "سنحترم تفضيلاتك — فقط عند الحاجة إليك."
-              : "We'll respect your channels — only when something needs you.",
+              ? `سنحترم تفضيلاتك — فقط عند الحاجة إليك. ${simulatedNote(true, { en: "not saved to a system of record", ar: "لم يُحفظ في نظام مرجعي" })}`
+              : `We'll respect your channels — only when something needs you. ${simulatedNote(false, { en: "not saved to a system of record", ar: "لم يُحفظ في نظام مرجعي" })}`,
         },
       );
     }, 480);

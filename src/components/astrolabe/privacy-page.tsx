@@ -163,12 +163,50 @@ export function PrivacyPage() {
   const dir = locale === "ar" ? "rtl" : "ltr";
   const isAr = locale === "ar";
 
-  const handleCorrect = () => {
-    toast.success(isAr ? "بدأ طلب تصحيح البيانات" : "Data correction request started", {
-      description: isAr
-        ? "سيتواصل معك مكتب الخصوصية خلال 48 ساعة."
-        : "The Privacy office will reach you within 48 hours.",
-    });
+  /**
+   * "Start a correction request."
+   *
+   * The request is written to the append-only audit chain and the employee
+   * gets a receipt to quote (POST /api/v1/me/correction).
+   *
+   * There is no case-management queue behind that receipt in this build, so
+   * the toast promises no reply on any deadline. It says where the request
+   * landed and what the receipt is for.
+   */
+  const handleCorrect = async () => {
+    try {
+      const response = await fetch("/api/v1/me/correction", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          field: "unspecified",
+          detail: "Correction requested from the privacy summary.",
+        }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        toast.error(body?.error?.message ?? "The request could not be recorded", {
+          description: isAr ? "حاول مرة أخرى." : "Please try again.",
+        });
+        return;
+      }
+      const data = (await response.json()) as { data?: { receipt?: string } };
+      toast.success(
+        isAr ? "تم تسجيل طلب التصحيح" : "Your correction request is recorded",
+        {
+          description: isAr
+            ? `رقم الإيصال: ${data.data?.receipt ?? ""}. سُجّل الطلب في سجل التدقيق مع اسمك — لكن لا توجد خانة إدارة خلف هذا الإيصال في هذا البناء، فاحتفظ به للمتابعة.`
+            : `Receipt ${data.data?.receipt ?? ""}. The request is recorded in the audit chain against your name, but there is no case-management queue behind it in this build — keep the receipt for follow-up.`,
+        },
+      );
+    } catch (err) {
+      toast.error("The request could not be recorded", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
   };
 
   const rights = [
@@ -187,8 +225,8 @@ export function PrivacyPage() {
       labelAr: "حق التصدير",
       descEn: "Take your data with you, anytime.",
       descAr: "خذ بياناتك معك في أي وقت.",
-      ctaEn: "Me → Export as JSON / PDF",
-      ctaAr: "حسابي → تصدير JSON / PDF",
+      ctaEn: "Me → Export as JSON or a printable copy",
+      ctaAr: "حسابي → تصدير JSON أو نسخة للطباعة",
     },
     {
       icon: RotateCcw,

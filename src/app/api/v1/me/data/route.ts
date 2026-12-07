@@ -47,7 +47,9 @@ export async function GET(req: NextRequest) {
 
   const claimed = purposeHeader(req) ?? "employee_self_view";
   const permitted = pulseGuard(session, employeeId, claimed, {
-    requireReauth: format === "json" || format === "pdf",
+    // Any full export — machine-readable or printable — needs a fresh
+    // sign-in, the same way a withdrawal of consent does.
+    requireReauth: format === "json" || format === "pdf" || format === "print",
     reauthWithinSeconds: 300,
   });
   if (!permitted.ok) return permitted.response;
@@ -161,13 +163,15 @@ export async function GET(req: NextRequest) {
     },
   };
 
-  if (format === "print") {
+  if (format === "print" || format === "pdf") {
     // A print-ready document is the honest version of "PDF export" in a
-    // prototype: the browser or any headless printer renders it to PDF.
+    // prototype: the browser or any headless printer renders it to PDF. The
+    // file it returns IS the record — nothing is queued, and no email is
+    // promised to anyone.
     return new NextResponse(printableSubjectAccess(employeeRecord, data), {
       headers: {
         "content-type": "text/html; charset=utf-8",
-        "content-disposition": `inline; filename="astrolabe-${employeeId}-my-data.html"`,
+        "content-disposition": `attachment; filename="astrolabe-${employeeId}-my-data.html"`,
       },
     });
   }

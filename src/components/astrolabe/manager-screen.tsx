@@ -56,6 +56,7 @@ import {
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
 import { NOW as PACK_NOW } from "@/lib/data/pack";
+import { simulatedNote } from "@/lib/ui/simulated";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -361,8 +362,8 @@ export function ManagerScreen() {
     toast.success(locale === "ar" ? "جُدول التنبيه اليومي" : "Daily nudge scheduled", {
       description:
         locale === "ar"
-          ? "سنُذكّرك كل صباح حتى تنتهي هذه الخطوات."
-          : "We'll remind you every morning until these are done.",
+          ? `سنُذكّرك كل صباح حتى تنتهي هذه الخطوات. ${simulatedNote(true, { en: "no reminder is dispatched", ar: "لا يُرسَل أي تذكير" })}`
+          : `We'll remind you every morning until these are done. ${simulatedNote(false, { en: "no reminder is dispatched", ar: "لا يُرسَل أي تذكير" })}`,
     });
   }, [locale]);
 
@@ -378,7 +379,10 @@ export function ManagerScreen() {
       ...prev,
     ]);
     toast.success(locale === "ar" ? "أُجّل حتى الغد 09:00" : "Snoozed until tomorrow 09:00", {
-      description: locale === "ar" ? "سنُذكّرك عندها." : "We'll remind you then.",
+      description:
+        locale === "ar"
+          ? `سنُذكّرك عندها. ${simulatedNote(true, { en: "no reminder is dispatched", ar: "لا يُرسَل أي تذكير" })}`
+          : `We'll remind you then. ${simulatedNote(false, { en: "no reminder is dispatched", ar: "لا يُرسَل أي تذكير" })}`,
     });
   }, [locale]);
 
@@ -1269,15 +1273,18 @@ function ObligationRow({
 
   const handleComplete = useCallback(async () => {
     setCompleting(true);
-    // No related request ref is returned by the cohort API (privacy boundary),
-    // so for the prototype we simulate completion with a success toast.
+    // The cohort API is read-only by design (it withholds the request
+    // reference for privacy), so there is nothing to write back to in this
+    // build. The completion is shown, and the toast says that it is not
+    // written to a system of record — a manager must never believe a step
+    // was recorded when it was not.
     await new Promise((r) => setTimeout(r, 380));
     setCompleting(false);
     setCompleted(true);
     toast.success("Step complete", {
-      description: `${step.label} · ${employee.employeeName}`,
+      description: `${step.label} · ${employee.employeeName} · ${simulatedNote(locale === "ar", { en: "not written to a system of record", ar: "لم يُسجَّل في نظام مرجعي" })}`,
     });
-  }, [employee.employeeName, step.label]);
+  }, [employee.employeeName, step.label, locale]);
 
   return (
     <motion.li
@@ -2424,8 +2431,8 @@ function Outline3090Card({ item, locale }: { item: CohortItem; locale: "en" | "a
       toast.success(locale === "ar" ? "تم حفظ المخطط" : "Outline saved", {
         description:
           locale === "ar"
-            ? `مخطط 30-60-90 لـ ${item.employeeName}`
-            : `30-60-90 outline for ${item.employeeName}`,
+            ? `مخطط 30-60-90 لـ ${item.employeeName}. ${simulatedNote(true, { en: "not saved to a system of record", ar: "لم يُحفظ في نظام مرجعي" })}`
+            : `30-60-90 outline for ${item.employeeName}. ${simulatedNote(false, { en: "not saved to a system of record", ar: "لم يُحفظ في نظام مرجعي" })}`,
       });
     }, 420);
   };
@@ -2870,7 +2877,12 @@ function ManagerWeeklySummaryModal({
             <button
               onClick={() => {
                 setSent(true);
-                toast.success(ar ? "أُرسل الملخص" : "Summary sent");
+                toast.success(ar ? "أُرسل الملخص" : "Summary sent", {
+                  description: simulatedNote(ar, {
+                    en: "no email is dispatched",
+                    ar: "لا يُرسَل أي بريد",
+                  }),
+                });
                 setTimeout(onClose, 1500);
               }}
               disabled={sent}

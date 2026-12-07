@@ -1120,12 +1120,49 @@ export function MeScreen() {
     });
   }, [data, employeeId]);
 
-  const handleExportPdf = useCallback(() => {
-    setHasExportedData(true);
-    toast("PDF export queued — we'll email you", {
-      description: "A signed PDF copy of your data file will arrive within 24 hours.",
-    });
-  }, []);
+  /**
+   * The printable subject-access record.
+   *
+   * This used to say "PDF export queued — we'll email you" and do nothing.
+   * There is no email service and no queue, so the promise was false. Now it
+   * downloads the real document the server produces; a browser (or any
+   * headless printer) turns it into a PDF, and the toast says exactly that.
+   */
+  const handleExportPdf = useCallback(async () => {
+    if (!data) return;
+    try {
+      const response = await fetch(
+        `/api/v1/me/data?format=print&employeeId=${encodeURIComponent(employeeId)}`,
+        { credentials: "same-origin" },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        toast.error(body?.error?.message ?? "The export could not be produced", {
+          description: "Your session may need a fresh sign-in to export.",
+        });
+        return;
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `astrolabe-${employeeId}-my-data.html`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setHasExportedData(true);
+      toast.success("Downloaded your printable copy", {
+        description: "Open it and choose “Save as PDF” to keep a PDF.",
+      });
+    } catch (err) {
+      toast.error("The export could not be produced", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  }, [data, employeeId]);
 
   const handleCopyReceipt = useCallback((receiptId: string, grantedAt: string) => {
     const text = `RC-${receiptId} · ${format(new Date(grantedAt), "HH:mm")}`;
@@ -1280,18 +1317,15 @@ export function MeScreen() {
                 ? "تتحكم في ما نراه وفي ما نشاركه. كل تغيير يُسجَّل بإيصال."
                 : "You control what we see and what we share. Every change is recorded with a receipt."}
             </p>
-            <a
-              href="#"
-              onClick={(e) => {
-                e.preventDefault();
-                setPrivacyOpen(true);
-              }}
+            <button
+              type="button"
+              onClick={() => setPrivacyOpen(true)}
               className="ast-focus inline-flex items-center gap-1.5 mt-3 text-[13px] font-medium"
               style={{ color: "var(--brand-400)" }}
             >
               {locale === "ar" ? "ملخص الخصوصية" : "Privacy summary"}
               <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </a>
+            </button>
           </div>
         </div>
       </motion.section>
@@ -1699,7 +1733,7 @@ export function MeScreen() {
                   }}
                 >
                   <FileText className="w-4 h-4" strokeWidth={1.75} />
-                  {locale === "ar" ? "تصدير PDF" : "Export as PDF"}
+                  {locale === "ar" ? "نسخة للطباعة" : "Printable copy"}
                 </button>
               </div>
             </div>

@@ -491,6 +491,22 @@ function cloneChain(src: AuditEventRow[]): AuditEventRow[] {
   return src.map((e) => ({ ...e }));
 }
 
+/**
+ * Re-link a chain so every row points at its predecessor again.
+ *
+ * This is the way back from a deliberate tamper: the rows keep the hashes
+ * they were recorded with, and only the linkage is repaired. The drill can
+ * then show the difference — a broken link is detected, a repaired one
+ * verifies.
+ */
+function relinkChain(src: AuditEventRow[]): AuditEventRow[] {
+  const ZERO = "0x0000000000000000";
+  return src.map((row, index) => ({
+    ...row,
+    prevHash: index === 0 ? ZERO : src[index - 1].hash,
+  }));
+}
+
 /** Apply a tamper to a fresh copy of the chain. Returns the tampered copy and the set of affected ids. */
 function applyTamper(type: TamperType): { chain: AuditEventRow[]; tamperedIds: string[] } {
   const chain = cloneChain(AUDIT_EVENTS);
@@ -1032,11 +1048,14 @@ function IngestionReportCard() {
     setReingesting(true);
     setTimeout(() => {
       setReingesting(false);
-      toast.success(locale === "ar" ? "أُعيد تحميل الحزمة" : "Pack re-ingested", {
+      // The pack is a frozen constant in this build, so nothing is written.
+      // The toast says what actually happened — a re-count — rather than
+      // claiming an ingestion that never ran.
+      toast.success(locale === "ar" ? "أُعيد التحقق من الحزمة" : "Pack re-validated", {
         description:
           locale === "ar"
-            ? `${PACK_VERSION} · ${INGESTION_TOTAL} صفاً (بدون تكرار)`
-            : `${PACK_VERSION} · ${INGESTION_TOTAL} rows validated (no duplicates)`,
+            ? `${PACK_VERSION} · ${INGESTION_TOTAL} صفاً (بدون تكرار) · الحزمة ثابتة في هذا البناء، ولم يُكتب شيء`
+            : `${PACK_VERSION} · ${INGESTION_TOTAL} rows validated (no duplicates) · the pack is frozen in this build, so nothing was written`,
       });
     }, 850);
   };
@@ -1254,8 +1273,10 @@ function CorpusVersionCard() {
     setReindexing(true);
     setTimeout(() => {
       setReindexing(false);
-      toast.success(locale === "ar" ? "أُعيدت فهرسة النصوص" : "Corpus re-indexed", {
-        description: `${CORPUS_VERSION} · ${CORPUS_CHUNKS} chunks · ${CORPUS_DOCS.length} docs`,
+      // The corpus is a frozen set of documents in this build: there is no
+      // index to rebuild, so the toast says it was re-read, not re-indexed.
+      toast.success(locale === "ar" ? "أُعيد قراءة المدوّنة" : "Corpus re-read", {
+        description: `${CORPUS_VERSION} · ${CORPUS_CHUNKS} chunks · ${CORPUS_DOCS.length} docs · read-only in this build`,
       });
     }, 900);
   };
@@ -1865,12 +1886,17 @@ function AuditChainPanel() {
   };
 
   const handleRegenerate = () => {
-    // Prototype only — re-stamp the chain hashes from a deterministic seed.
-    toast.success(locale === "ar" ? "أُعيد توليد التجزئات" : "Hashes regenerated", {
+    // Re-link the drill chain: every row points at its predecessor again.
+    // The recorded hashes are untouched — this repairs the links the tamper
+    // broke, which is exactly what the drill needs to demonstrate.
+    setChain((prev) => relinkChain(prev));
+    setTamperedIds([]);
+    setResult(null);
+    toast.success(locale === "ar" ? "أُعيد ربط السلسلة" : "Chain re-linked", {
       description:
         locale === "ar"
-          ? "أُعيد بناء السلسلة من البذرة المُلحقة."
-          : "Chain rebuilt from the appended seed.",
+          ? "كل صف يشير إلى سابقه من جديد. التجزئات نفسها لم تتغيّر — اضغط «تحقّق من السلسلة» لتظهر سليمة."
+          : "Every row points at its predecessor again. The recorded hashes are unchanged — press “Verify chain” to see it whole.",
     });
   };
 

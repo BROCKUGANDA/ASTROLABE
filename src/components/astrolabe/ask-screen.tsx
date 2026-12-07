@@ -826,13 +826,50 @@ function AnswerCard({
     window.location.href = `mailto:${answer.ownerHint.email}?subject=${subject}&body=${body}`;
   };
 
-  const handleWrong = () => {
-    setWrongReported(true);
-    toast.success(
-      locale === "ar"
-        ? "شكراً — سيراجع الفريق هذه الإجابة"
-        : "Thanks — the team will review this answer",
-    );
+  /**
+   * "This answer is wrong."
+   *
+   * The report is recorded against the answer id (POST /api/v1/ask/report),
+   * so the acknowledgement is a fact rather than a courtesy. It does not
+   * promise a reply: nothing is dispatched in this build.
+   */
+  const handleWrong = async () => {
+    try {
+      const response = await fetch("/api/v1/ask/report", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          answerId: answer.answerId,
+          question: cleanMd.slice(0, 400),
+        }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        toast.error(body?.error?.message ?? "The report could not be recorded", {
+          description: locale === "ar" ? "حاول مرة أخرى." : "Please try again.",
+        });
+        return;
+      }
+      setWrongReported(true);
+      toast.success(
+        locale === "ar"
+          ? "تم تسجيل بلاغك على الإجابة"
+          : "Your report is recorded against this answer",
+        {
+          description:
+            locale === "ar"
+              ? "رقم الإجابة محفوظ في سجل التدقيق."
+              : `Answer id ${answer.answerId} · noted in the audit chain.`,
+        },
+      );
+    } catch (err) {
+      toast.error("The report could not be recorded", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
   };
 
   const isStale = answer.degraded.includes("policy_stale");
