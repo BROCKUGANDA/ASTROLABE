@@ -10,7 +10,7 @@
    switch.
    ============================================================ */
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Mail,
@@ -74,78 +74,59 @@ interface WeeklyAction {
   done: boolean;
 }
 
-/* ---------- Prototype digest data ----------
-   For the prototype we ship a fixed weekly snapshot. In
-   production this would come from `/api/v1/hrbp/digest?week=…`.
-   Counts are tiny and bounded — they reflect the seed pack. */
+/* ---------- Digest data, read from the live HRBP surfaces ----------
+   The queue (/api/v1/hrbp/queue) and the stall heatmap
+   (/api/v1/insights/stalls) are the same endpoints the HRBP console uses, so
+   the digest is a summary of what the console would show, not a separate
+   fixed snapshot. A figure that cannot be measured is reported as "—". */
 
-const OWNER_STALL_ROWS: OwnerStallRow[] = [
-  {
-    group: "IT",
-    groupAr: "تقنية المعلومات",
-    newStalls: 2,
-    stillOpen: 1,
-    medianDays: 2,
-    topReason: "Kit delayed",
-    topReasonAr: "تأخر العُدّة",
-  },
-  {
-    group: "Immigration",
-    groupAr: "الهجرة",
-    newStalls: 1,
-    stillOpen: 1,
-    medianDays: 7,
-    topReason: "Visa processing",
-    topReasonAr: "معالجة التأشيرة",
-  },
-  {
-    group: "Payroll",
-    groupAr: "الرواتب",
-    newStalls: 0,
-    stillOpen: 0,
-    medianDays: null,
-    topReason: "—",
-    topReasonAr: "—",
-  },
-];
+interface QueueItem {
+  employeeId: string;
+  employeeName: string;
+  stage: string;
+  band: "steady" | "watch" | "friction" | "blocked";
+  score: number;
+  leadTimeHours: number;
+  topSignals: { code: string; weight: number; description: string }[];
+}
 
-const STAGE_STALL_ROWS: StageStallRow[] = [
-  {
-    key: "pre_boarding",
-    label: "Pre-boarding",
-    labelAr: "ما قبل الالتحاق",
-    count: 0,
-    band: "steady",
-  },
-  {
-    key: "visa_processing",
-    label: "Visa Processing",
-    labelAr: "معالجة التأشيرة",
-    count: 1,
-    band: "watch",
-  },
-  { key: "first_day", label: "First Day", labelAr: "اليوم الأول", count: 2, band: "friction" },
-  { key: "first_week", label: "First Week", labelAr: "الأسبوع الأول", count: 0, band: "steady" },
-  { key: "first_90", label: "First 90 Days", labelAr: "أول 90 يوماً", count: 0, band: "steady" },
-];
+interface StallCell {
+  stage: string;
+  ownerGroup: string;
+  suppressed: boolean;
+  n?: number;
+  medianDaysOpen?: number | null;
+  breachRate?: number | null;
+  stalledShare?: number;
+}
 
-const INITIAL_ACTIONS: Omit<WeeklyAction, "done">[] = [
-  {
-    id: "act-1",
-    text: "Follow up with IT on E-1042 laptop kit (3 days late)",
-    textAr: "تابع مع تقنية المعلومات عُدّة E-1042 (تأخر 3 أيام)",
-  },
-  {
-    id: "act-2",
-    text: "Check with Immigration on E-1043 visa (7 days stalled)",
-    textAr: "تحقق مع الهجرة بشأن تأشيرة E-1043 (توقف 7 أيام)",
-  },
-  {
-    id: "act-3",
-    text: "Confirm payroll change for E-1044 before cutoff",
-    textAr: "أكّد تغيير الرواتب لـ E-1044 قبل موعد القطع",
-  },
-];
+const BAND_ORDER: Record<QueueItem["band"], number> = {
+  blocked: 3,
+  friction: 2,
+  watch: 1,
+  steady: 0,
+};
+
+const BAND_TO_BAND: Record<QueueItem["band"], "steady" | "watch" | "friction"> = {
+  steady: "steady",
+  watch: "watch",
+  friction: "friction",
+  blocked: "friction",
+};
+
+async function readJson<T>(url: string, headers: Record<string, string> = {}): Promise<T> {
+  const res = await fetch(url, { credentials: "same-origin", headers, cache: "no-store" });
+  const body = (await res.json()) as { ok?: boolean; data?: T; error?: { message?: string } };
+  if (!res.ok || body.ok === false) throw new Error(body.error?.message ?? `HTTP ${res.status}`);
+  return body.data as T;
+}
+
+const median = (values: number[]): number | null => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+};
 
 const STAGE_BAND_COLOR: Record<StageStallRow["band"], string> = {
   steady: "var(--status-steady)",
@@ -165,8 +146,6 @@ const STAGE_BAND_DOT: Record<StageStallRow["band"], string> = {
   friction: "ast-dot-friction",
 };
 
-const MAX_STAGE_COUNT = Math.max(...STAGE_STALL_ROWS.map((r) => r.count), 1);
-
 /* ---------- Modal ---------- */
 
 export interface HrbpDigestModalProps {
@@ -176,53 +155,178 @@ export interface HrbpDigestModalProps {
 
 export function HrbpDigestModal({ open, onOpenChange }: HrbpDigestModalProps) {
   const locale = useAppStore((s) => s.locale);
-  const [actions, setActions] = useState<WeeklyAction[]>(
-    INITIAL_ACTIONS.map((a) => ({ ...a, done: false })),
-  );
+  const ar = locale === "ar";
+  const [queue, setQueue] = useState<QueueItem[] | null>(null);
+  const [cells, setCells] = useState<StallCell[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [done, setDone] = useState<Record<string, boolean>>({});
   const [scheduled, setScheduled] = useState(false);
   const [emailing, setEmailing] = useState(false);
 
-  /* Date range — week ending at PACK_NOW (synthetic 13-19 Oct 2024). */
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [q, h] = await Promise.all([
+        readJson<{ items: QueueItem[] }>("/api/v1/hrbp/queue", { "X-Purpose": "early_warning" }),
+        readJson<{ cells: StallCell[] }>("/api/v1/insights/stalls"),
+      ]);
+      setQueue(q.items);
+      setCells(h.cells);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) void load();
+  }, [open, load]);
+
+  /* Date range — the week ending at the pack clock (synthetic 13-19 Oct 2024). */
   const weekEnd = PACK_NOW;
   const weekStart = subDays(weekEnd, 6);
   const rangeLabel = `${format(weekStart, "d MMM")} – ${format(weekEnd, "d MMM yyyy")}`;
 
+  /* Owner rows: per owner group, how many open steps it holds and the median
+     days open, from the heatmap. Suppressed cells are counted as suppressed,
+     never as zero. */
+  const ownerRows: OwnerStallRow[] = useMemo(() => {
+    if (!cells) return [];
+    const byGroup = new Map<string, StallCell[]>();
+    for (const cell of cells) {
+      const list = byGroup.get(cell.ownerGroup) ?? [];
+      list.push(cell);
+      byGroup.set(cell.ownerGroup, list);
+    }
+    const groupAr: Record<string, string> = {
+      IT: "تقنية المعلومات",
+      Immigration: "الهجرة",
+      Payroll: "الرواتب",
+      HR: "الموارد البشرية",
+      Learning: "التعلم",
+      Facilities: "المرافق",
+      Manager: "المدير",
+      HRBP: "شريك الأعمال",
+    };
+    return [...byGroup.entries()]
+      .map(([group, list]) => {
+        const visible = list.filter((c) => !c.suppressed);
+        const open = visible.reduce((sum, c) => sum + (c.n ?? 0), 0);
+        const medians = visible
+          .map((c) => c.medianDaysOpen)
+          .filter((v): v is number => typeof v === "number");
+        const breaches = visible
+          .map((c) => c.breachRate)
+          .filter((v): v is number => typeof v === "number");
+        return {
+          group,
+          groupAr: groupAr[group] ?? group,
+          newStalls: open,
+          stillOpen: visible.filter((c) => (c.stalledShare ?? 0) > 0).length,
+          medianDays: median(medians),
+          topReason:
+            breaches.length === 0
+              ? "—"
+              : `${Math.round((breaches.reduce((a, b) => a + b, 0) / breaches.length) * 100)}% breached`,
+          topReasonAr:
+            breaches.length === 0
+              ? "—"
+              : `${Math.round((breaches.reduce((a, b) => a + b, 0) / breaches.length) * 100)}% متجاوز`,
+        };
+      })
+      .sort((a, b) => b.newStalls - a.newStalls);
+  }, [cells]);
+
+  /* Stage rows: the number of employees currently in that stage, coloured by
+     the worst band present there. */
+  const stageRows: StageStallRow[] = useMemo(() => {
+    if (!queue) return [];
+    const byStage = new Map<string, { count: number; worst: QueueItem["band"] }>();
+    for (const item of queue) {
+      const cur = byStage.get(item.stage) ?? { count: 0, worst: "steady" as QueueItem["band"] };
+      byStage.set(item.stage, {
+        count: cur.count + 1,
+        worst: BAND_ORDER[item.band] > BAND_ORDER[cur.worst] ? item.band : cur.worst,
+      });
+    }
+    return [...byStage.entries()].map(([key, v]) => ({
+      key,
+      label: key.replace(/_/g, " "),
+      labelAr: key.replace(/_/g, " "),
+      count: v.count,
+      band: BAND_TO_BAND[v.worst],
+    }));
+  }, [queue]);
+
+  const maxStageCount = Math.max(...stageRows.map((r) => r.count), 1);
+
+  /* Top three actions: the three most severe queue entries, named by employee
+     and their heaviest signal. These are the people the HRBP would open. */
+  const actions: WeeklyAction[] = useMemo(() => {
+    if (!queue) return [];
+    return [...queue]
+      .sort((a, b) => BAND_ORDER[b.band] - BAND_ORDER[a.band] || b.score - a.score)
+      .slice(0, 3)
+      .map((item) => ({
+        id: item.employeeId,
+        text: `${item.employeeName} (${item.employeeId}) · ${item.band} · ${item.topSignals[0]?.description ?? "review"}`,
+        textAr: `${item.employeeName} (${item.employeeId}) · ${item.band} · ${item.topSignals[0]?.description ?? "مراجعة"}`,
+        done: Boolean(done[item.employeeId]),
+      }));
+  }, [queue, done]);
+
   const summaryMetrics = useMemo(() => {
+    const counts = { blocked: 0, friction: 0, watch: 0, steady: 0 };
+    for (const item of queue ?? []) counts[item.band] += 1;
+    const openPeople = (queue ?? []).length;
+    const leadTimes = (queue ?? []).map((i) => i.leadTimeHours);
+    const leadMedian = median(leadTimes);
+    const breachRate = (() => {
+      const vals = (cells ?? [])
+        .filter((c) => !c.suppressed)
+        .map((c) => c.breachRate)
+        .filter((v): v is number => typeof v === "number");
+      if (vals.length === 0) return null;
+      return vals.reduce((a, b) => a + b, 0) / vals.length;
+    })();
     return [
       {
-        label: locale === "ar" ? "حالات احتكاك جديدة" : "New friction cases",
-        value: "3",
-        sub: locale === "ar" ? "هذا الأسبوع" : "this week",
+        label: ar ? "الناس في القائمة" : "People in the queue",
+        value: queue ? String(openPeople) : "…",
+        sub: ar ? "بانتظار إجراء" : "awaiting an action",
         icon: AlertTriangle,
         color: "var(--status-watch)",
         bg: "rgba(217,119,6,0.10)",
       },
       {
-        label: locale === "ar" ? "حالات محلولة" : "Resolved cases",
-        value: "2",
-        sub: locale === "ar" ? "خلال 3 أيام وسطياً" : "median 3 days",
+        label: ar ? "محظورون" : "Blocked now",
+        value: queue ? String(counts.blocked) : "…",
+        sub: ar ? "أعلى شدة" : "highest severity",
         icon: CheckCircle2,
-        color: "var(--status-steady)",
-        bg: "rgba(14,159,110,0.10)",
+        color: "var(--status-friction)",
+        bg: "rgba(220,38,38,0.10)",
       },
       {
-        label: locale === "ar" ? "وسيط زمن الانتقال" : "Median lead time",
-        value: "3d",
-        sub: locale === "ar" ? "من الاختناق للحل" : "stall → resolved",
+        label: ar ? "وسيط المهلة" : "Median lead time",
+        value: leadMedian === null ? "…" : `${Math.round(leadMedian)}h`,
+        sub: ar ? "من أول حدث" : "since first event",
         icon: Clock,
         color: "var(--brand-400)",
         bg: "rgba(22,154,165,0.10)",
       },
       {
-        label: locale === "ar" ? "صفر حوادث خصوصية" : "Zero privacy incidents",
-        value: "0",
-        sub: locale === "ar" ? "هذا الأسبوع" : "this week",
+        label: ar ? "معدل التجاوز" : "SLA breach rate",
+        value: breachRate === null ? "…" : `${Math.round(breachRate * 100)}%`,
+        sub: ar ? "عبر خلايا k≥5" : "across k≥5 cells",
         icon: ShieldCheck,
         color: "var(--status-steady)",
         bg: "rgba(14,159,110,0.10)",
       },
     ];
-  }, [locale]);
+  }, [queue, cells, ar]);
 
   const doneCount = actions.filter((a) => a.done).length;
 
@@ -272,7 +376,7 @@ export function HrbpDigestModal({ open, onOpenChange }: HrbpDigestModalProps) {
   };
 
   const toggleAction = (id: string) => {
-    setActions((prev) => prev.map((a) => (a.id === id ? { ...a, done: !a.done } : a)));
+    setDone((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   return (
@@ -404,7 +508,26 @@ export function HrbpDigestModal({ open, onOpenChange }: HrbpDigestModalProps) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {OWNER_STALL_ROWS.map((row) => (
+                {ownerRows.length === 0 && (
+                  <TableRow>
+                    <TableCell
+                      colSpan={5}
+                      className="text-[12px]"
+                      style={{ color: "var(--text-lo)" }}
+                    >
+                      {loadError
+                        ? loadError
+                        : loading
+                          ? ar
+                            ? "جارٍ قراءة بيانات القائمة…"
+                            : "Reading the queue…"
+                          : ar
+                            ? "لا توجد بيانات اختناق في هذا الأسبوع."
+                            : "No stall data for this week."}
+                    </TableCell>
+                  </TableRow>
+                )}
+                {ownerRows.map((row) => (
                   <TableRow key={row.group} style={{ borderColor: "var(--border-soft)" }}>
                     <TableCell
                       className="text-[13px] font-medium"
@@ -449,11 +572,16 @@ export function HrbpDigestModal({ open, onOpenChange }: HrbpDigestModalProps) {
             {locale === "ar" ? "تفصيل الاختناقات حسب المرحلة" : "Stall breakdown by stage"}
           </h3>
           <div className="ast-card-2 p-4 space-y-2.5">
-            {STAGE_STALL_ROWS.map((row, i) => {
+            {stageRows.length === 0 && (
+              <p className="text-[12px]" style={{ color: "var(--text-lo)" }}>
+                {loading ? (ar ? "جارٍ القراءة…" : "Reading…") : ar ? "لا بيانات." : "No data."}
+              </p>
+            )}
+            {stageRows.map((row, i) => {
               const color = STAGE_BAND_COLOR[row.band];
               const bg = STAGE_BAND_BG[row.band];
               const dotClass = STAGE_BAND_DOT[row.band];
-              const pct = (row.count / MAX_STAGE_COUNT) * 100;
+              const pct = (row.count / maxStageCount) * 100;
               return (
                 <div key={row.key} className="flex items-center gap-3">
                   <div className="w-[110px] sm:w-[140px] shrink-0 flex items-center gap-2">
@@ -513,6 +641,11 @@ export function HrbpDigestModal({ open, onOpenChange }: HrbpDigestModalProps) {
             </span>
           </div>
           <ul className="space-y-2">
+            {actions.length === 0 && (
+              <li className="text-[12px]" style={{ color: "var(--text-lo)" }}>
+                {loading ? (ar ? "جارٍ القراءة…" : "Reading…") : ar ? "لا إجراءات." : "No actions."}
+              </li>
+            )}
             {actions.map((a) => (
               <li
                 key={a.id}

@@ -101,7 +101,20 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return body.data;
 }
 
-type Tab = "connections" | "capabilities" | "contracts" | "mapping" | "events";
+type Tab = "connections" | "capabilities" | "contracts" | "mapping" | "events" | "webhooks";
+
+interface SubscriptionView {
+  id: string;
+  connectorId: string;
+  targetUrl: string;
+  eventTypes: string[];
+  secretRef: string | null;
+  secretConfigured?: boolean;
+  state: "active" | "suspended" | "revoked";
+  deliveries: number;
+  failures: number;
+  lastDeliveryAt: string | null;
+}
 
 export function IntegrationControlCentre() {
   const locale = useAppStore((s) => s.locale);
@@ -112,6 +125,8 @@ export function IntegrationControlCentre() {
   const [capabilities, setCapabilities] = useState<CapabilityEntry[]>([]);
   const [contracts, setContracts] = useState<ContractKind[]>([]);
   const [monitor, setMonitor] = useState<EventMonitor | null>(null);
+  const [subscriptions, setSubscriptions] = useState<SubscriptionView[]>([]);
+  const [newHook, setNewHook] = useState({ connectorId: "", targetUrl: "", secretRef: "" });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -121,17 +136,19 @@ export function IntegrationControlCentre() {
     setLoading(true);
     setError(null);
     try {
-      const [conn, contractsData, events] = await Promise.all([
+      const [conn, contractsData, events, hooks] = await Promise.all([
         fetchJson<{ connectors: ConnectorStatus[]; capabilities: CapabilityEntry[] }>(
           "/api/v1/admin/connectors",
         ),
         fetchJson<{ kinds: ContractKind[] }>("/api/v1/admin/connectors/contracts"),
         fetchJson<EventMonitor>("/api/v1/admin/connectors/events"),
+        fetchJson<{ subscriptions: SubscriptionView[] }>("/api/v1/admin/integration/subscriptions"),
       ]);
       setConnectors(conn.connectors);
       setCapabilities(conn.capabilities ?? []);
       setContracts(contractsData.kinds);
       setMonitor(events);
+      setSubscriptions(hooks.subscriptions);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -175,6 +192,7 @@ export function IntegrationControlCentre() {
     { id: "contracts", label: "Data contracts", labelAr: "عقود البيانات", Icon: Database },
     { id: "mapping", label: "Field mapping", labelAr: "ربط الحقول", Icon: ScrollText },
     { id: "events", label: "Event monitor", labelAr: "مراقب الأحداث", Icon: CircleDot },
+    { id: "webhooks", label: "Webhooks", labelAr: "الخطافات", Icon: KeyRound },
   ];
 
   return (
@@ -314,6 +332,270 @@ export function IntegrationControlCentre() {
       )}
 
       {!loading && tab === "events" && <EventMonitorView monitor={monitor} ar={ar} />}
+
+      {!loading && tab === "webhooks" && (
+        <WebhookSubscriptions
+          subscriptions={subscriptions}
+          connectors={connectors}
+          form={newHook}
+          onFormChange={setNewHook}
+          busy={busy}
+          ar={ar}
+          onAct={async (action, id) => {
+            setBusy(`${id}:${action}`);
+            setError(null);
+            setNotice(null);
+            try {
+              const result = await fetchJson<{ subscription: SubscriptionView }>(
+                "/api/v1/admin/integration/subscriptions",
+                {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ action, id }),
+                },
+              );
+              setNotice(`${result.subscription.id}: ${action} done`);
+              await load();
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err));
+            } finally {
+              setBusy(null);
+            }
+          }}
+          onRegister={async () => {
+            setBusy("register");
+            setError(null);
+            setNotice(null);
+            try {
+              const result = await fetchJson<{ subscription: SubscriptionView }>(
+                "/api/v1/admin/integration/subscriptions",
+                {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    action: "register",
+                    connectorId: newHook.connectorId,
+                    targetUrl: newHook.targetUrl,
+                    secretRef: newHook.secretRef || null,
+                  }),
+                },
+              );
+              setNotice(`${result.subscription.id}: registered`);
+              setNewHook({ connectorId: "", targetUrl: "", secretRef: "" });
+              await load();
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err));
+            } finally {
+              setBusy(null);
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ────────────────────────────────────────────
+   Webhook subscriptions
+   ──────────────────────────────────────────── */
+
+function WebhookSubscriptions({
+  subscriptions,
+  connectors,
+  form,
+  onFormChange,
+  busy,
+  ar,
+  onAct,
+  onRegister,
+}: {
+  subscriptions: SubscriptionView[];
+  connectors: ConnectorStatus[];
+  form: { connectorId: string; targetUrl: string; secretRef: string };
+  onFormChange: (next: { connectorId: string; targetUrl: string; secretRef: string }) => void;
+  busy: string | null;
+  ar: boolean;
+  onAct: (action: "suspend" | "resume" | "revoke", id: string) => void;
+  onRegister: () => void;
+}) {
+  const canRegister =
+    form.connectorId.trim().length > 0 && form.targetUrl.startsWith("https://") && busy === null;
+  return (
+    <div className="space-y-4">
+      <section className="ast-card p-5">
+        <h2 className="text-[15px] font-semibold" style={{ color: "var(--text-hi)" }}>
+          {ar ? "الخطافات الصادرة" : "Outbound webhooks"}
+        </h2>
+        <p className="mt-1 text-[12px]" style={{ color: "var(--text-mid)" }}>
+          {ar
+            ? "كل تسليم يُوقَّع بسرّ مُشار إليه بالاسم فقط، ويُسلَّم مرة على الأقل عبر صندوق الصادر، ويُعاد المحاولة ثم يُدرج في قائمة الميت."
+            : "Every delivery is signed with a secret referenced by name only, delivered at-least-once through the outbox, retried, then dead-lettered."}
+        </p>
+
+        {subscriptions.length === 0 ? (
+          <p className="mt-3 text-[12px]" style={{ color: "var(--text-lo)" }}>
+            {ar ? "لا خطافات مسجّلة بعد." : "No webhooks are registered yet."}
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {subscriptions.map((sub) => (
+              <li
+                key={sub.id}
+                className="flex flex-wrap items-center gap-2 rounded-[10px] p-3 text-[12px]"
+                style={{ background: "var(--surface-2)", border: "1px solid var(--border)" }}
+              >
+                <span className="font-mono" style={{ color: "var(--brand-400)" }} dir="ltr">
+                  {sub.id}
+                </span>
+                <Badge
+                  tone={
+                    sub.state === "active"
+                      ? "steady"
+                      : sub.state === "suspended"
+                        ? "watch"
+                        : "friction"
+                  }
+                >
+                  {sub.state}
+                </Badge>
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  style={{ color: "var(--text-hi)" }}
+                  dir="ltr"
+                >
+                  {sub.connectorId} → {sub.targetUrl}
+                </span>
+                <span style={{ color: "var(--text-lo)" }}>
+                  {sub.secretRef
+                    ? sub.secretConfigured
+                      ? ar
+                        ? "موقّع"
+                        : "signed"
+                      : ar
+                        ? "السرّ غير مهيّأ"
+                        : "secret not configured"
+                    : ar
+                      ? "بلا سرّ"
+                      : "no secret"}
+                </span>
+                <span className="tabular" style={{ color: "var(--text-lo)" }} dir="ltr">
+                  {sub.deliveries} ✓ · {sub.failures} ✕
+                </span>
+                {sub.state !== "revoked" ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => onAct(sub.state === "active" ? "suspend" : "resume", sub.id)}
+                      className="ast-focus inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50"
+                      style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
+                    >
+                      {sub.state === "active" ? (
+                        <Pause className="h-3 w-3" strokeWidth={1.75} />
+                      ) : (
+                        <Play className="h-3 w-3" strokeWidth={1.75} />
+                      )}
+                      {sub.state === "active"
+                        ? ar
+                          ? "إيقاف"
+                          : "Suspend"
+                        : ar
+                          ? "استئناف"
+                          : "Resume"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => onAct("revoke", sub.id)}
+                      className="ast-focus inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[10px] font-semibold disabled:opacity-50"
+                      style={{ border: "1px solid var(--border)", color: "var(--status-friction)" }}
+                    >
+                      <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                      {ar ? "إبطال" : "Revoke"}
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-[10px]" style={{ color: "var(--text-lo)" }}>
+                    {ar ? "مُبطل نهائياً" : "revoked permanently"}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="ast-card p-5">
+        <h2 className="text-[15px] font-semibold" style={{ color: "var(--text-hi)" }}>
+          {ar ? "تسجيل خطاف" : "Register a webhook"}
+        </h2>
+        <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <label className="text-[11px]" style={{ color: "var(--text-mid)" }}>
+            {ar ? "الموصّل" : "Connector"}
+            <select
+              value={form.connectorId}
+              onChange={(e) => onFormChange({ ...form, connectorId: e.target.value })}
+              className="ast-focus mt-1 h-9 w-full rounded-md px-2 text-[12px]"
+              style={{
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                color: "var(--text-hi)",
+              }}
+            >
+              <option value="">{ar ? "اختر" : "Choose"}</option>
+              {connectors.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-[11px]" style={{ color: "var(--text-mid)" }}>
+            {ar ? "العنوان (https)" : "Target URL (https)"}
+            <input
+              value={form.targetUrl}
+              onChange={(e) => onFormChange({ ...form, targetUrl: e.target.value })}
+              placeholder="https://…"
+              dir="ltr"
+              className="ast-focus mt-1 h-9 w-full rounded-md px-2 text-[12px]"
+              style={{
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                color: "var(--text-hi)",
+              }}
+            />
+          </label>
+          <label className="text-[11px]" style={{ color: "var(--text-mid)" }}>
+            {ar ? "اسم السرّ (لا قيمته)" : "Secret reference (not its value)"}
+            <input
+              value={form.secretRef}
+              onChange={(e) => onFormChange({ ...form, secretRef: e.target.value })}
+              placeholder="ASTROLABE_WEBHOOK_SECRET"
+              dir="ltr"
+              className="ast-focus mt-1 h-9 w-full rounded-md px-2 text-[12px]"
+              style={{
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                color: "var(--text-hi)",
+              }}
+            />
+          </label>
+        </div>
+        <button
+          type="button"
+          onClick={onRegister}
+          disabled={!canRegister}
+          className="ast-focus mt-3 inline-flex h-9 items-center gap-2 rounded-full px-4 text-[12px] font-semibold disabled:opacity-50"
+          style={{ background: "var(--brand-500)", color: "var(--surface-0)" }}
+        >
+          {busy === "register" ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+          ) : (
+            <Plug className="h-3.5 w-3.5" strokeWidth={1.75} />
+          )}
+          {ar ? "سجّل" : "Register"}
+        </button>
+      </section>
     </div>
   );
 }

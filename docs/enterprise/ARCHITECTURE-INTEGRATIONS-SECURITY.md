@@ -96,6 +96,39 @@ change call sites), and any connector that has not been pointed at a real
 tenant. Retry/backoff, dead-lettering and circuit breaking for queued syncs
 ARE implemented (`src/lib/execution/queue.ts`).
 
+**Added after the audit** (each with tests):
+
+- **Secret provider** (`src/lib/integrations/secrets.ts`): connectors name a
+  secret reference; resolution goes through one `SecretProvider`. The shipped
+  provider reads the environment; a vault or cloud secret manager is a
+  `setSecretProvider` swap with no call-site change. An unset or malformed
+  reference resolves to nothing, never to an empty string.
+- **Outbound webhook subscriptions** (`src/lib/integrations/subscriptions.ts`):
+  register / suspend / resume / revoke an endpoint per connector and event
+  type, with a signing-secret reference. Deliveries reuse the existing outbox
+  (at-least-once, backoff, dead-letter) and are HMAC-signed; the event id is
+  derived from (subscription, event), so a redelivery collapses. Revocation is
+  terminal. Plain-HTTP targets are refused. Admin tab: Integration Control
+  Centre → Webhooks.
+- **Sync scheduler** (`src/lib/connectors/scheduler.ts`): decides when each
+  connector is due from its manifest interval and last attempt, and enqueues
+  through the idempotent queue keyed by the interval window. It runs with the
+  async worker (`ASTROLABE_ASYNC_WORKER=1`); it is a reconciliation fallback
+  behind webhook-first connectors, not a second execution path.
+- **SCIM 2.0** (`src/lib/auth/scim.ts`, `/api/v1/scim/v2/...`): bearer-token
+  authenticated through the secret provider, constant-time compared. Users
+  are created and DEACTIVATED (never hard-deleted); deactivation revokes the
+  subject's sessions in the same step. Roles come only from group membership,
+  filtered to the ASTROLABE role allowlist.
+- **Durable revocation and preferences**: the sign-out boundary and each
+  employee's notification preferences are written through the durable seam and
+  restored on boot, so a restart does not resurrect a signed-out session or
+  reset quiet hours.
+- **Erasure requests** (`src/lib/privacy/retention.ts`, `POST /api/v1/me/erasure`):
+  every record class is answered `erased`, `retained` (with reason and until-when)
+  or `pending` (open work still needs it). The audit chain and consent ledger are
+  never erased; the erasure is written into them so it stays provable.
+
 Event ingestion contract (`POST /api/v1/admin/events` and the webhook): at-least-once
 delivery is safe — exact redeliveries (same `id` + `payloadHash`) collapse;
 same `id` with a different hash is quarantined as `id_conflict` (first
@@ -130,6 +163,14 @@ route calls `guard()` first and appends an audit row.
 | `GET /api/v1/requests/[id]/history` | `requests.read` (own ticket, or a role that can act on it) | The request's status history from the append-only lifecycle log, with the measured acknowledgement and resolution latency |
 | `POST /api/v1/auth/sso` | none (IdP-signed) | Federation completion; 501 unless configured |
 | `POST /api/v1/admin/replay` | (existing) | Deterministic as-of replay |
+| `GET /api/v1/admin/governance` | `admin.events` | Live audit chain page + chain verdict + runtime configuration (read-only) |
+| `GET/POST /api/v1/admin/handover` | `admin.events` | Handover record (roster, training, checklist sign-off); server-stamped, audited |
+| `GET/POST /api/v1/map-fix` | `service_owner.inbox` | Journey-map fix proposals: list / create |
+| `GET/POST /api/v1/admin/map-fix` | `admin.workflows` | Review queue; accepting creates a workflow DRAFT (never a publish) |
+| `GET/POST /api/v1/admin/integration/subscriptions` | `admin.events` | Outbound webhook subscriptions: list / register / suspend / resume / revoke |
+| `GET/POST /api/v1/me/erasure` | `me.data` | Erasure requests: list / record (fresh sign-in required) |
+| `GET/POST /api/v1/scim/v2/Users`, `GET/PATCH/DELETE /api/v1/scim/v2/Users/[id]` | SCIM bearer (secret provider) | Provisioning; PATCH `active=false` and DELETE both deactivate and revoke sessions |
+| `GET/POST /api/v1/scim/v2/Groups`, `GET/PATCH /api/v1/scim/v2/Groups/[id]` | SCIM bearer (secret provider) | Group membership; roles come from the allowlist |
 
 ## 4. Identity and security (§10)
 

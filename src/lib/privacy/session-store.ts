@@ -16,18 +16,48 @@
  * millisecond stamp, so they fall back to whole seconds.
  */
 
+import { persistRecord } from "@/lib/persistence/durable";
+
 const revokedBefore = new Map<string, number>();
 
 /**
  * Refuse every session for this subject that was minted at or before the
  * given instant.
  *
+ * The boundary is durable: a restart must not resurrect a session that was
+ * signed out, and a SCIM deprovisioning must keep holding after boot.
+ *
  * @param revokedAtMs the sign-out instant, in milliseconds.
  */
 export function revokeSessionsFor(sub: string, revokedAtMs: number = Date.now()): void {
   const existing = revokedBefore.get(sub);
   // Never move the boundary backwards: a later sign-out is the later truth.
-  revokedBefore.set(sub, existing === undefined ? revokedAtMs : Math.max(existing, revokedAtMs));
+  const next = existing === undefined ? revokedAtMs : Math.max(existing, revokedAtMs);
+  revokedBefore.set(sub, next);
+  persistRecord("session_revocation", sub, { sub, revokedBeforeMs: next });
+}
+
+/** Boot restore: replace the in-memory boundary map with the durable rows. */
+export function restoreRevocations(rows: { sub: string; revokedBeforeMs: number }[]): number {
+  revokedBefore.clear();
+  for (const row of rows) {
+    if (typeof row.sub !== "string" || typeof row.revokedBeforeMs !== "number") continue;
+    const existing = revokedBefore.get(row.sub);
+    revokedBefore.set(
+      row.sub,
+      existing === undefined ? row.revokedBeforeMs : Math.max(existing, row.revokedBeforeMs),
+    );
+  }
+  return revokedBefore.size;
+}
+
+/** Every boundary, for the durable rehydrate log and tests. */
+export function revokedBoundaries(): { sub: string; revokedBeforeMs: number }[] {
+  return [...revokedBefore.entries()].map(([sub, revokedBeforeMs]) => ({ sub, revokedBeforeMs }));
+}
+
+export function clearRevocationsForTesting(): void {
+  revokedBefore.clear();
 }
 
 export function isRevoked(session: {

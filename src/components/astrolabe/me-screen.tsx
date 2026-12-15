@@ -1080,26 +1080,37 @@ export function MeScreen() {
 
   const handleRevokeAll = useCallback(async () => {
     const optionalPurposes = PURPOSES.filter((p) => !p.required);
+    let revoked = 0;
+    const failed: string[] = [];
     for (const p of optionalPurposes) {
       const currentlyOn = data ? purposeGranted(data.consentRecords, overrides, p) : false;
-      if (currentlyOn) {
+      if (!currentlyOn) continue;
+      try {
+        const res = await fetch("/api/v1/consent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ employeeId, purpose: p.key, granted: false, version: "v1" }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        // Only mirror the change locally once the server accepted it.
         setConsent(p.key, false);
-        try {
-          await fetch("/api/v1/consent", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ employeeId, purpose: p.key, granted: false, version: "v1" }),
-          });
-        } catch {
-          /* ignore — already rolled back state */
-        }
+        revoked += 1;
+      } catch {
+        failed.push(p.key);
       }
     }
     setRevokeOpen(false);
-    toast("All optional consents revoked", {
-      description:
-        "Pulse, sharing, comment retention, manager visibility, and analytics are off. Journey assistance remains on.",
-    });
+    // The toast reports what the server actually did, not what was attempted.
+    if (failed.length === 0) {
+      toast("All optional consents revoked", {
+        description:
+          "Pulse, sharing, comment retention, manager visibility, and analytics are off. Journey assistance remains on.",
+      });
+    } else {
+      toast.error(`${revoked} revoked, ${failed.length} failed: ${failed.join(", ")}`, {
+        description: "Those consents are unchanged. Retry, or revoke them one by one below.",
+      });
+    }
     await fetchData();
   }, [data, employeeId, fetchData, overrides, setConsent]);
 

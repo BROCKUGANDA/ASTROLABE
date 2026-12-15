@@ -343,67 +343,68 @@ function QueueView({ onOpenPacket }: { onOpenPacket: (employeeId: string) => voi
     fetchQ();
   }, [fetchQ]);
 
-  const handleClaim = useCallback(async (item: QueueItem) => {
-    setClaiming(item.employeeId);
-    try {
-      // A real claim: the server writes it to the audit chain and puts a
-      // notification through the delivery policy, then tells us what it did.
-      const res = await fetch("/api/v1/hrbp/queue/claim", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Purpose": "early_warning" },
-        body: JSON.stringify({ employeeId: item.employeeId }),
-      });
-      const json = (await res.json().catch(() => null)) as
-        | {
-            ok: boolean;
-            data?: {
-              claimedByName?: string;
-              claimedAt?: string;
-              notification?: { status: string; reasons: string[]; id: string | null };
-            };
-            error?: { message?: string };
-          }
-        | null;
-      if (!res.ok || !json?.ok || !json.data) {
-        throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
-      }
-      const notification = json.data.notification;
-      setClaimed((prev) => ({
-        ...prev,
-        [item.employeeId]: {
-          by: json.data?.claimedByName ?? "you",
-          at: json.data?.claimedAt ?? new Date().toISOString(),
-          notified: notification?.status === "delivered",
-          reasons: notification?.reasons ?? [],
-        },
-      }));
-      const who = json.data?.claimedByName ?? "You";
-      if (notification?.status === "delivered") {
-        toast.success(locale === "ar" ? "تولّيت الحالة" : "Case claimed", {
-          description: `${item.employeeName} · ${item.employeeId} · ${
-            locale === "ar" ? "أُبلغ الموظف" : "the employee was notified"
-          }`,
+  const handleClaim = useCallback(
+    async (item: QueueItem) => {
+      setClaiming(item.employeeId);
+      try {
+        // A real claim: the server writes it to the audit chain and puts a
+        // notification through the delivery policy, then tells us what it did.
+        const res = await fetch("/api/v1/hrbp/queue/claim", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Purpose": "early_warning" },
+          body: JSON.stringify({ employeeId: item.employeeId }),
         });
-      } else {
-        // The claim is recorded either way, but the message was held back by
-        // policy — say which policy, rather than claiming a notification
-        // that never left the server.
-        toast.success(locale === "ar" ? "تولّيت الحالة" : "Case claimed", {
-          description: `${item.employeeName} · ${item.employeeId} · ${
-            locale === "ar"
-              ? `لم يُبلَّغ الموظف (${notification?.reasons.join(", ") || "policy"})`
-              : `the employee was not notified (${notification?.reasons.join(", ") || "policy"})`
-          }`,
+        const json = (await res.json().catch(() => null)) as {
+          ok: boolean;
+          data?: {
+            claimedByName?: string;
+            claimedAt?: string;
+            notification?: { status: string; reasons: string[]; id: string | null };
+          };
+          error?: { message?: string };
+        } | null;
+        if (!res.ok || !json?.ok || !json.data) {
+          throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
+        }
+        const notification = json.data.notification;
+        setClaimed((prev) => ({
+          ...prev,
+          [item.employeeId]: {
+            by: json.data?.claimedByName ?? "you",
+            at: json.data?.claimedAt ?? new Date().toISOString(),
+            notified: notification?.status === "delivered",
+            reasons: notification?.reasons ?? [],
+          },
+        }));
+        const who = json.data?.claimedByName ?? "You";
+        if (notification?.status === "delivered") {
+          toast.success(locale === "ar" ? "تولّيت الحالة" : "Case claimed", {
+            description: `${item.employeeName} · ${item.employeeId} · ${
+              locale === "ar" ? "أُبلغ الموظف" : "the employee was notified"
+            }`,
+          });
+        } else {
+          // The claim is recorded either way, but the message was held back by
+          // policy — say which policy, rather than claiming a notification
+          // that never left the server.
+          toast.success(locale === "ar" ? "تولّيت الحالة" : "Case claimed", {
+            description: `${item.employeeName} · ${item.employeeId} · ${
+              locale === "ar"
+                ? `لم يُبلَّغ الموظف (${notification?.reasons.join(", ") || "policy"})`
+                : `the employee was not notified (${notification?.reasons.join(", ") || "policy"})`
+            }`,
+          });
+        }
+      } catch (e) {
+        toast.error(locale === "ar" ? "تعذّر تولّي الحالة" : "Couldn't claim the case", {
+          description: e instanceof Error ? e.message : undefined,
         });
+      } finally {
+        setClaiming(null);
       }
-    } catch (e) {
-      toast.error(locale === "ar" ? "تعذّر تولّي الحالة" : "Couldn't claim the case", {
-        description: e instanceof Error ? e.message : undefined,
-      });
-    } finally {
-      setClaiming(null);
-    }
-  }, [locale]);
+    },
+    [locale],
+  );
 
   if (loading) return <QueueSkeleton />;
   if (err) return <ErrorBanner message={err} onRetry={fetchQ} />;
@@ -1063,12 +1064,14 @@ function EmployeeView({ employeeId, onBack }: { employeeId: string; onBack: () =
     setSending(false);
     setSent(true);
     setConfirmOpen(false);
-    // The employee was notified when the packet was filed, through the real
-    // notification store. If the delivery policy held the message back,
-    // this says so instead of quoting a message that was never sent.
+    // The packet was filed by the build call; this closes the review. The
+    // employee was notified (or not) when it was filed, through the real
+    // notification store, so the toast reports that outcome and names the
+    // owner who actually holds it — never a quoted message it cannot verify.
+    const owner = packet?.namedOwner.name;
     if (packetNotificationId) {
       toast.success("Packet sent", {
-        description: `The employee was notified (${packetNotificationId}): "I've asked Fatima in HR to step in. She'll reply today."`,
+        description: `The employee was notified (${packetNotificationId}). ${owner ?? "The named owner"} has the packet.`,
       });
     } else {
       toast.success("Packet sent", {
@@ -1076,7 +1079,7 @@ function EmployeeView({ employeeId, onBack }: { employeeId: string; onBack: () =
           "The packet is filed and the named owner has it. The employee notification was held back by the delivery policy, so nothing was sent to their inbox.",
       });
     }
-  }, [packetNotificationId]);
+  }, [packetNotificationId, packet]);
 
   if (loading) {
     return (
@@ -1153,9 +1156,13 @@ function EmployeeView({ employeeId, onBack }: { employeeId: string; onBack: () =
                 {locale === "ar" ? "تم إرسال الطرد" : "Packet sent"}
               </p>
               <p className="text-[13px] mt-1" style={{ color: "var(--text-mid)" }}>
-                {locale === "ar"
-                  ? "تم إشعار الموظف: «طلبتُ من فاطمة في الموارد البشرية التدخّل. ستردّ اليوم.»"
-                  : "Employee notified: \"I've asked Fatima in HR to step in. She'll reply today.\""}
+                {packetNotificationId
+                  ? locale === "ar"
+                    ? `أُرسل إشعار للموظف (${packetNotificationId}).`
+                    : `The employee was notified (${packetNotificationId}).`
+                  : locale === "ar"
+                    ? "حُفظ الطرد لدى المالك المسمّى. لم يُرسل إشعار للموظف — أوقفته سياسة التوصيل."
+                    : "The packet is with the named owner. The employee was not notified — the delivery policy held the message."}
               </p>
               <p className="text-[12px] mt-2 font-mono tabular" style={{ color: "var(--text-lo)" }}>
                 {packet.id} · {packet.namedOwner.name}
@@ -1201,6 +1208,7 @@ function EmployeeView({ employeeId, onBack }: { employeeId: string; onBack: () =
               disabled={!!packet && !editMode}
             >
               <SelectTrigger
+                id="packet-owner-select"
                 className="ast-focus h-11 mt-1.5"
                 style={{
                   background: "var(--surface-2)",
@@ -1301,7 +1309,15 @@ function EmployeeView({ employeeId, onBack }: { employeeId: string; onBack: () =
                 {locale === "ar" ? "تحرير الملخص" : "Edit summary"}
               </button>
               <button
-                onClick={() => setEditMode(true)}
+                onClick={() => {
+                  // The owner is chosen in the editor, so this opens it and
+                  // takes the person straight to the owner field rather than
+                  // claiming to have assigned anything.
+                  setEditMode(true);
+                  requestAnimationFrame(() => {
+                    document.getElementById("packet-owner-select")?.focus();
+                  });
+                }}
                 className="ast-focus inline-flex items-center gap-2 h-11 px-4 rounded-full text-[13px] font-medium"
                 style={{
                   background: "var(--surface-2)",
@@ -1310,7 +1326,7 @@ function EmployeeView({ employeeId, onBack }: { employeeId: string; onBack: () =
                 }}
               >
                 <UserCog className="w-4 h-4" strokeWidth={1.75} />
-                {locale === "ar" ? "تعيين لمالك الخدمة" : "Assign to service owner"}
+                {locale === "ar" ? "اختر مالك الخدمة" : "Choose the service owner"}
               </button>
               <button
                 onClick={() => setConfirmOpen(true)}
@@ -1836,12 +1852,6 @@ function StallsView() {
     return "rgba(220,38,38,0.36)";
   }
 
-  const FILTER_CHIPS = [
-    { en: "All stages", ar: "كل المراحل" },
-    { en: "All owners", ar: "كل المالكين" },
-    { en: "All locations", ar: "كل المواقع" },
-  ];
-
   if (loading) {
     return (
       <div className="space-y-3" aria-hidden="true">
@@ -1864,22 +1874,6 @@ function StallsView() {
               ? "الخطوات المفتوحة والنسبة المتوقفة لكل (مرحلة × مالك). الخلايا أقل من 5 مكتومة."
               : "Open steps and the share blocked, per stage × owner. Cells below k=5 are suppressed."}
           </p>
-        </div>
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <Filter className="w-3.5 h-3.5" strokeWidth={1.75} style={{ color: "var(--text-lo)" }} />
-          {FILTER_CHIPS.map((f) => (
-            <button
-              key={f.en}
-              className="ast-focus h-8 px-2.5 rounded-full text-[11px] font-medium"
-              style={{
-                background: "var(--surface-2)",
-                border: "1px solid var(--border)",
-                color: "var(--text-mid)",
-              }}
-            >
-              {locale === "ar" ? f.ar : f.en}
-            </button>
-          ))}
         </div>
       </div>
 

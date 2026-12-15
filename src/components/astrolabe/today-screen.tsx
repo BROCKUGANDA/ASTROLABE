@@ -121,7 +121,7 @@ interface JourneyMeData {
 interface MeData {
   employee: { id: string };
   pulseConsentGranted: boolean;
-  consentRecords: { id: string; purpose: string; granted: boolean }[];
+  consentRecords?: { id: string; purpose: string; granted: boolean; revokedAt?: string }[];
 }
 
 interface ApiEnvelope<T> {
@@ -1196,7 +1196,8 @@ function PulseCard({
   stage: string;
   pulseGranted: boolean;
   onGrantConsent: () => Promise<void>;
-  onSubmit: (score: number) => Promise<void>;
+  /** Resolves true only when the server recorded the answer. */
+  onSubmit: (score: number) => Promise<boolean>;
   locale: "en" | "ar";
 }) {
   const [score, setScore] = useState<number | null>(null);
@@ -1217,9 +1218,14 @@ function PulseCard({
     if (score === null) return;
     setSubmitting(true);
     try {
-      await onSubmit(score);
-      setDone(true);
-      setScore(null);
+      // Only a recorded answer is shown as sent. The old version set the
+      // success state unconditionally, so a network error or a consent refusal
+      // still rendered "Sent. Thank you for sharing."
+      const ok = await onSubmit(score);
+      if (ok) {
+        setDone(true);
+        setScore(null);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -1379,6 +1385,8 @@ export function TodayScreen() {
 
   const [data, setData] = useState<JourneyMeData | null>(null);
   const [pulseGranted, setPulseGranted] = useState<boolean>(false);
+  // The consent record the pulse write cites. Never invented client-side.
+  const [pulseConsentId, setPulseConsentId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(null);
 
@@ -1412,6 +1420,12 @@ export function TodayScreen() {
         const meJson: ApiEnvelope<MeData> = await meRes.json();
         if (meJson.ok && meJson.data) {
           setPulseGranted(!!meJson.data.pulseConsentGranted);
+          // The latest granted pulse consent in the ledger is the id the pulse
+          // write must cite.
+          const grants = (meJson.data.consentRecords ?? []).filter(
+            (c) => c.purpose === "pulse_capture" && c.granted && !c.revokedAt,
+          );
+          setPulseConsentId(grants[grants.length - 1]?.id ?? null);
         }
       } catch {
         // leave pulseGranted false → consent prompt shows
@@ -1490,9 +1504,10 @@ export function TodayScreen() {
           version: "v1",
         }),
       });
-      const json: ApiEnvelope<{ receiptId: string }> = await res.json();
+      const json: ApiEnvelope<{ receiptId: string; consentRecordId?: string }> = await res.json();
       if (json.ok) {
         setPulseGranted(true);
+        setPulseConsentId(json.data?.consentRecordId ?? null);
         toast.success(locale === "ar" ? "تم تفعيل التقدير" : "Pulse capture enabled", {
           description:
             locale === "ar"
@@ -1508,8 +1523,8 @@ export function TodayScreen() {
   }, [employeeId, locale]);
 
   const handleSubmitPulse = useCallback(
-    async (score: number) => {
-      if (!data) return;
+    async (score: number): Promise<boolean> => {
+      if (!data) return false;
       try {
         const res = await fetch("/api/v1/pulse", {
           method: "POST",
@@ -1518,7 +1533,9 @@ export function TodayScreen() {
             employeeId,
             stage: data.stage,
             score,
-            consentId: `CN-pulse-${employeeId}`,
+            // The consent receipt the ledger actually issued, kept from the
+            // grant/load. It used to be invented here as `CN-pulse-<id>`.
+            consentId: pulseConsentId ?? "",
           }),
         });
         const json: ApiEnvelope<{ id: string }> = await res.json();
@@ -1526,7 +1543,9 @@ export function TodayScreen() {
           toast.success(locale === "ar" ? "تم الإرسال" : "Pulse recorded", {
             description: locale === "ar" ? "شكراً لمشاركتك." : "Thank you for sharing.",
           });
-        } else if (json.error?.code === "E_CONSENT_REQUIRED") {
+          return true;
+        }
+        if (json.error?.code === "E_CONSENT_REQUIRED") {
           setPulseGranted(false);
           toast.error(locale === "ar" ? "يلزم الموافقة" : "Consent required", {
             description: json.error.hint ?? "",
@@ -1534,11 +1553,13 @@ export function TodayScreen() {
         } else {
           toast.error(json.error?.message ?? "Failed");
         }
+        return false;
       } catch {
         toast.error(locale === "ar" ? "خطأ في الشبكة" : "Network error");
+        return false;
       }
     },
-    [data, employeeId, locale],
+    [data, employeeId, locale, pulseConsentId],
   );
 
   /* Render ---------------------------------------------------- */

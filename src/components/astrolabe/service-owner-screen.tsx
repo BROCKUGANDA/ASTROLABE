@@ -1238,38 +1238,39 @@ function computeBreachReasons(items: ServiceRequest[]): BreachReason[] {
     else ambiguous += 1;
   }
 
-  // Baseline — prototype padding so the chart reads even on a 4-row queue.
-  const BASE = 2;
+  // Real counts only. The chart used to add a flat baseline of 2 to every
+  // bucket so a small queue still "read", which made each bar larger than the
+  // number it claimed to show.
   return [
     {
       key: "waiting_employee",
       label: "Waiting on employee",
       labelAr: "بانتظار الموظف",
-      count: waitingEmployee + BASE,
+      count: waitingEmployee,
     },
     {
       key: "waiting_downstream",
       label: "Waiting on downstream team",
       labelAr: "بانتظار فريق لاحق",
-      count: waitingDownstream + BASE,
+      count: waitingDownstream,
     },
     {
       key: "incomplete_intake",
       label: "Incomplete intake",
       labelAr: "إدخال ناقص",
-      count: incompleteIntake + BASE,
+      count: incompleteIntake,
     },
     {
       key: "queue_overload",
       label: "Queue overload",
       labelAr: "ازدحام القائمة",
-      count: queueOverload + BASE,
+      count: queueOverload,
     },
     {
       key: "ambiguous_request",
       label: "Ambiguous request",
       labelAr: "طلب غامض",
-      count: ambiguous + BASE,
+      count: ambiguous,
     },
   ];
 }
@@ -1876,152 +1877,73 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
   );
 }
 
-/* ---------- SLA trend mini-chart (7-day sparkline) ---------- */
+/* ---------- SLA breach rate, measured ---------- */
 
-const TREND_DATA: number[] = [12, 8, 15, 10, 6, 4, 8];
-const TREND_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-function SlaTrendChart({ locale }: { locale: "en" | "ar" }) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-
-  // Trend label: compare last 3 days vs prior 3
-  const last3 = TREND_DATA.slice(-3);
-  const prev3 = TREND_DATA.slice(-6, -3);
-  const lastAvg = last3.reduce((s, v) => s + v, 0) / last3.length;
-  const prevAvg = prev3.reduce((s, v) => s + v, 0) / prev3.length;
-  const improving = lastAvg <= prevAvg;
-
-  // Geometry
-  const W = 280;
-  const H = 64;
-  const pad = 6;
-  const max = Math.max(...TREND_DATA, 1);
-  const min = 0;
-  const stepX = (W - pad * 2) / (TREND_DATA.length - 1);
-  const y = (v: number) => H - pad - ((v - min) / (max - min)) * (H - pad * 2);
-  const x = (i: number) => pad + i * stepX;
-  const linePath = TREND_DATA.map(
-    (v, i) => `${i === 0 ? "M" : "L"} ${x(i).toFixed(1)} ${y(v).toFixed(1)}`,
-  ).join(" ");
-  const areaPath = `${linePath} L ${x(TREND_DATA.length - 1).toFixed(1)} ${H - pad} L ${x(0).toFixed(1)} ${H - pad} Z`;
-
+/**
+ * The breach rate of the queue right now, as a filled gauge.
+ *
+ * It used to be a 7-day line chart over a constant array with a
+ * "Trend: improving / worsening" verdict derived from that constant. Nothing
+ * records daily breach history in this build, so the trend is not shown at
+ * all rather than invented; the current rate is real and is what matters.
+ */
+function SlaBreachGauge({
+  rate,
+  breached,
+  total,
+  locale,
+}: {
+  rate: number;
+  breached: number;
+  total: number;
+  locale: "en" | "ar";
+}) {
+  const clamped = Math.max(0, Math.min(100, rate));
+  const tone =
+    clamped >= 50
+      ? "var(--status-friction)"
+      : clamped > 0
+        ? "var(--status-watch)"
+        : "var(--status-steady)";
   return (
     <div className="ast-card-2 p-4">
-      <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
-        <div className="flex items-center gap-2">
-          <Activity
-            className="w-3.5 h-3.5"
-            strokeWidth={1.75}
-            style={{ color: "var(--brand-400)" }}
-          />
-          <h3 className="text-[13px] font-semibold" style={{ color: "var(--text-hi)" }}>
-            {locale === "ar" ? "اتجاه نسبة الخرق (7 أيام)" : "Breach-rate trend (7 days)"}
-          </h3>
-        </div>
-        <span
-          className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] font-medium"
-          style={{
-            background: improving ? "rgba(14,159,110,0.10)" : "rgba(220,38,38,0.10)",
-            color: improving ? "var(--status-steady)" : "var(--status-friction)",
-            border: `1px solid ${improving ? "rgba(14,159,110,0.30)" : "rgba(220,38,38,0.30)"}`,
-          }}
-        >
-          {improving ? (
-            <TrendingDown className="w-3 h-3" strokeWidth={2} />
-          ) : (
-            <TrendingUp className="w-3 h-3" strokeWidth={2} />
-          )}
-          {locale === "ar"
-            ? improving
-              ? "الاتجاه: يتحسن"
-              : "الاتجاه: يسوء"
-            : improving
-              ? "Trend: improving"
-              : "Trend: worsening"}
+      <div className="flex items-center gap-2">
+        <Activity
+          className="w-3.5 h-3.5"
+          strokeWidth={1.75}
+          style={{ color: "var(--brand-400)" }}
+        />
+        <h3 className="text-[13px] font-semibold" style={{ color: "var(--text-hi)" }}>
+          {locale === "ar" ? "نسبة خرق SLA الآن" : "SLA breach rate now"}
+        </h3>
+        <span className="ms-auto text-[11px] tabular" style={{ color: "var(--text-lo)" }} dir="ltr">
+          {breached}/{total}
         </span>
       </div>
-
-      <TooltipProvider delayDuration={0}>
-        <div className="relative w-full">
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            className="w-full h-[64px]"
-            role="img"
-            aria-label="7-day breach rate trend"
-          >
-            <defs>
-              <linearGradient id="sla-trend-fill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--brand-500)" stopOpacity="0.32" />
-                <stop offset="100%" stopColor="var(--brand-500)" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            <path d={areaPath} fill="url(#sla-trend-fill)" />
-            <motion.path
-              d={linePath}
-              fill="none"
-              stroke="var(--brand-500)"
-              strokeWidth={1.6}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              initial={{ pathLength: 0 }}
-              animate={{ pathLength: 1 }}
-              transition={{ duration: 0.6, ease: [0.2, 0.8, 0.2, 1] }}
-            />
-            {TREND_DATA.map((v, i) => (
-              <Tooltip key={i}>
-                <TooltipTrigger asChild>
-                  <circle
-                    cx={x(i)}
-                    cy={y(v)}
-                    r={hoverIdx === i ? 4 : 3}
-                    fill="var(--accent-500)"
-                    stroke="var(--surface-1)"
-                    strokeWidth={1.5}
-                    onMouseEnter={() => setHoverIdx(i)}
-                    onMouseLeave={() => setHoverIdx(null)}
-                    style={{ cursor: "pointer", transition: "r 120ms var(--ease-standard)" }}
-                  />
-                </TooltipTrigger>
-                <TooltipContent
-                  side="top"
-                  className="font-mono text-[11px] tabular"
-                  style={{
-                    background: "var(--surface-2)",
-                    color: "var(--text-hi)",
-                    border: "1px solid var(--border)",
-                  }}
-                >
-                  {TREND_DAYS[i]} · {v}%
-                </TooltipContent>
-              </Tooltip>
-            ))}
-          </svg>
-        </div>
-      </TooltipProvider>
-
-      <div className="flex items-center justify-between mt-2 px-1">
-        {TREND_DAYS.map((d, i) => (
-          <span
-            key={d}
-            className="text-[10px] tabular"
-            style={{ color: hoverIdx === i ? "var(--brand-400)" : "var(--text-lo)" }}
-            dir="ltr"
-          >
-            {d}
-          </span>
-        ))}
+      <div
+        className="mt-3 h-2.5 w-full overflow-hidden rounded-full"
+        style={{ background: "var(--surface-3)" }}
+        role="img"
+        aria-label={`${clamped.toFixed(0)}% breached`}
+      >
+        <motion.div
+          className="h-full rounded-full"
+          style={{ background: tone }}
+          initial={{ width: 0 }}
+          animate={{ width: `${clamped}%` }}
+          transition={{ duration: 0.5, ease: [0.2, 0.8, 0.2, 1] }}
+        />
       </div>
-      <p className="text-[11px] mt-2" style={{ color: "var(--text-lo)" }}>
+      <p className="mt-2 text-[11px]" style={{ color: "var(--text-lo)" }}>
         {locale === "ar"
-          ? "السطر يرسم نسبة الخرق اليومية؛ النقاط الذهبية أيام الأسابيع."
-          : "Line plots daily breach rate; gold dots mark weekdays."}
+          ? "محسوبة من الطلبات المفتوحة مقابل ساعات SLA الخاصة بها. لا يُرسم اتجاه زمني لأن التاريخ اليومي غير مسجّل."
+          : "Computed from the open requests against their SLA hours. No trend line is drawn because daily history is not recorded."}
       </p>
     </div>
   );
 }
 
 /* ---------- The queue, measured ---------- */
-
 
 /* ---------- The queue, measured ---------- */
 
@@ -2050,7 +1972,7 @@ function QueuePerformance({
       .sort((a, b) => a - b);
     const medianAge = ages.length
       ? ages.length % 2
-        ? ages[(ages.length - 1) 	/ 2]
+        ? ages[(ages.length - 1) / 2]
         : (ages[ages.length / 2 - 1] + ages[ages.length / 2]) / 2
       : null;
     return { open: open.length, closed: closed.length, roundTrips, reassigned, medianAge };
@@ -2077,9 +1999,7 @@ function QueuePerformance({
       label: "Needed a round trip",
       labelAr: "احتاجت رحلة توضيح",
       value: String(stats.roundTrips),
-      hint: ar
-        ? "رد وعود مع الموظف"
-        : "back-and-forth with the employee",
+      hint: ar ? "رد وعود مع الموظف" : "back-and-forth with the employee",
     },
     {
       label: "Reassigned",
@@ -2096,7 +2016,11 @@ function QueuePerformance({
   return (
     <div className="ast-card-2 p-4">
       <div className="flex items-center gap-2 mb-3">
-        <BarChart3 className="w-3.5 h-3.5" strokeWidth={1.75} style={{ color: "var(--brand-400)" }} />
+        <BarChart3
+          className="w-3.5 h-3.5"
+          strokeWidth={1.75}
+          style={{ color: "var(--brand-400)" }}
+        />
         <h3 className="text-[13px] font-semibold" style={{ color: "var(--text-hi)" }}>
           {ar ? "قياس القائمة" : "What this queue is doing"}
         </h3>
@@ -2108,10 +2032,16 @@ function QueuePerformance({
             className="rounded-[10px] p-3"
             style={{ background: "var(--surface-1)", border: "1px solid var(--border-soft)" }}
           >
-            <p className="text-[10px] uppercase tracking-[0.10em]" style={{ color: "var(--text-lo)" }}>
+            <p
+              className="text-[10px] uppercase tracking-[0.10em]"
+              style={{ color: "var(--text-lo)" }}
+            >
               {ar ? c.labelAr : c.label}
             </p>
-            <p className="text-[18px] font-semibold tabular mt-1" style={{ color: "var(--text-hi)" }}>
+            <p
+              className="text-[18px] font-semibold tabular mt-1"
+              style={{ color: "var(--text-hi)" }}
+            >
               {c.value}
             </p>
             {c.hint && (
@@ -2148,11 +2078,10 @@ function SlaDashboard({
   }).length;
   const breachRate = items.length > 0 ? (breachCount / items.length) * 100 : 0;
 
-  // Synthetic median time-to-acknowledge and time-to-resolve
-  // (in production these would come from event timestamps)
-  const medianAck = items.length > 0 ? 1.2 : 0; // hours
-  const medianResolve = items.length > 0 ? 18.5 : 0; // hours
-
+  // The pack's service requests carry an opening time only, so acknowledge and
+  // resolve latencies cannot be computed from them. They used to be printed as
+  // 1.2h / 18.5h under a "Live metrics" heading; measured latency exists per
+  // request in the lifecycle log (Requests → history), and is named there.
   const stats = [
     {
       label: locale === "ar" ? "نسبة الخرق" : "Breach rate",
@@ -2162,15 +2091,15 @@ function SlaDashboard({
     },
     {
       label: locale === "ar" ? "وسيط وقت الاستلام" : "Median time-to-acknowledge",
-      value: `${medianAck.toFixed(1)}h`,
-      sub: locale === "ar" ? "من الفتح للاستلام" : "opened → acknowledged",
-      color: "var(--brand-400)",
+      value: "—",
+      sub: locale === "ar" ? "غير مُقاس (سجل دورة الطلب)" : "not measured (request history)",
+      color: "var(--text-lo)",
     },
     {
       label: locale === "ar" ? "وسيط وقت الحل" : "Median time-to-resolve",
-      value: `${medianResolve.toFixed(1)}h`,
-      sub: locale === "ar" ? "من الفتح للحل" : "opened → resolved",
-      color: "var(--accent-500)",
+      value: "—",
+      sub: locale === "ar" ? "غير مُقاس (سجل دورة الطلب)" : "not measured (request history)",
+      color: "var(--text-lo)",
     },
   ];
 
@@ -2191,8 +2120,8 @@ function SlaDashboard({
             </h2>
             <p className="text-[12px]" style={{ color: "var(--text-mid)" }}>
               {locale === "ar"
-                ? "مقاييس الزمن الحقيقي لمجموعة المالكين هذه"
-                : "Live metrics for this owner group"}
+                ? "مقاييس محسوبة من هذا الطابور (وما لا يمكن قياسه يظهر كشرطة)"
+                : "Metrics computed from this queue (what cannot be measured shows as a dash)"}
             </p>
           </div>
         </div>
@@ -2220,10 +2149,15 @@ function SlaDashboard({
         </div>
       </div>
 
-      {/* Breach reasons + trend (two-column on desktop) */}
+      {/* Breach reasons + current rate (two-column on desktop) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <BreachReasonsChart items={items} locale={locale} />
-        <SlaTrendChart locale={locale} />
+        <SlaBreachGauge
+          rate={breachRate}
+          breached={breachCount}
+          total={items.length}
+          locale={locale}
+        />
       </div>
 
       {/* Capacity declarations */}
@@ -2371,18 +2305,21 @@ function NotificationPreferencesPanel({ locale }: { locale: "en" | "ar" }) {
   const handleMuteAll = () => {
     const next = !muted;
     setMuted(next);
+    // This switch only changes what this screen shows for the rest of the
+    // session; nothing is written to the notification service. The toast
+    // says so rather than claiming the platform went quiet.
+    const note = simulatedNote(locale === "ar", {
+      en: "this screen only; nothing was saved and no channel was changed",
+      ar: "هذه الشاشة فقط؛ لم يُحفظ شيء ولم تتغير أي قناة",
+    });
     if (next) {
-      toast.warning(locale === "ar" ? "كُتمت كل الإشعارات" : "All notifications muted", {
-        description:
-          locale === "ar"
-            ? "لن ترى شيئاً حتى تُلغي الكتم."
-            : "You'll see nothing until you unmute.",
+      toast.warning(locale === "ar" ? "كُتمت الإشعارات هنا" : "Muted on this screen", {
+        description: note,
         duration: 5000,
       });
     } else {
-      toast.success(locale === "ar" ? "أُلغي كتم الإشعارات" : "Notifications unmuted", {
-        description:
-          locale === "ar" ? "عادت قنواتك المفضّلة." : "Your preferred channels are back.",
+      toast.success(locale === "ar" ? "أُلغي الكتم هنا" : "Unmuted on this screen", {
+        description: note,
       });
     }
   };
@@ -2720,6 +2657,19 @@ export function ServiceOwnerScreen() {
 
   const handleSubmitProposal = useCallback((proposal: MapFixProposal) => {
     setProposals((prev) => [proposal, ...prev]);
+  }, []);
+
+  // The proposal queue is server state; load it so the counter reflects
+  // what the journey-map owner will actually review.
+  useEffect(() => {
+    fetch("/api/v1/map-fix", { cache: "no-store", credentials: "same-origin" })
+      .then((r) => r.json() as Promise<ApiEnvelope<{ proposals: MapFixProposal[] }>>)
+      .then((json) => {
+        if (json.ok && json.data) setProposals(json.data.proposals);
+      })
+      .catch(() => {
+        // The counter stays at whatever was submitted this session.
+      });
   }, []);
 
   const fetchQueue = useCallback(async () => {

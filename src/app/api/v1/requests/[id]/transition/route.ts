@@ -212,8 +212,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       type: "request_update",
       category: "request",
       priority: "normal",
-      title:
-        to === "returned" ? "We need one more detail" : "Your request is resolved",
+      title: to === "returned" ? "We need one more detail" : "Your request is resolved",
       titleAr: to === "returned" ? "نحتاج تفصيلاً إضافياً" : "تم حل طلبك",
       body:
         to === "returned"

@@ -5,9 +5,9 @@
    A modal that lets a service owner propose a journey-map fix
    straight from a ticket: adjust target time, change owner
    group, add a missing step, remove a step, or reorder a
-   dependency. Proposals are stored in local state — no
-   backend write for the prototype; the journey-map owner
-   would review them in the Admin console.
+   dependency. The proposal is posted to /api/v1/map-fix, where
+   the journey-map owner reviews it in the Admin console and can
+   turn an accepted one into a workflow draft.
    ============================================================ */
 
 import { useEffect, useMemo, useState } from "react";
@@ -56,13 +56,20 @@ import {
 export type ChangeType =
   "adjust_target" | "change_owner" | "add_step" | "remove_step" | "reorder_dependency";
 
+/** Mirrors the server record in src/lib/ops/map-fix.ts. */
 export interface MapFixProposal {
   id: string;
   requestRef: string;
   stepKey: string;
   changeType: ChangeType;
   reason: string;
+  proposedBy: string;
+  decidedBy: string | null;
+  decisionNote: string | null;
+  status: "proposed" | "accepted" | "rejected";
+  workflowId: string | null;
   createdAt: string;
+  decidedAt: string | null;
 }
 
 /* ---------- Static maps ---------- */
@@ -246,27 +253,36 @@ export function JourneyMapFixModal({
         return;
       }
     }
+    if (!stepKey) return;
     setSubmitting(true);
     try {
-      // Simulate a network round-trip — there's no proposal API yet
-      // in the prototype. The journey-map owner would pick this up
-      // from their Admin queue.
-      await new Promise((r) => setTimeout(r, 320));
-      if (stepKey) {
-        onSubmit({
-          id: `MFP-${Date.now().toString(36)}`,
+      // The proposal goes to the server queue; the journey-map owner
+      // reviews it in the Admin console.
+      const res = await fetch("/api/v1/map-fix", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
           requestRef,
           stepKey,
           changeType,
           reason: reason.trim(),
-          createdAt: new Date().toISOString(),
-        });
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        data?: MapFixProposal;
+        error?: { message?: string };
+      };
+      if (!res.ok || json.ok === false || !json.data) {
+        throw new Error(json.error?.message ?? `HTTP ${res.status}`);
       }
+      onSubmit(json.data);
       onOpenChange(false);
       toast.success(
         locale === "ar"
-          ? "أُرسل اقتراح إصلاح خريطة الرحلة إلى مالك الخريطة. سيتم إشعارك عند المراجعة."
-          : "Map fix proposal submitted to the journey-map owner. You'll be notified when it's reviewed.",
+          ? `أُرسل الاقتراح ${json.data.id} إلى مالك الخريطة. سيتم إشعارك عند المراجعة.`
+          : `Proposal ${json.data.id} submitted to the journey-map owner. You'll be notified when it's reviewed.`,
       );
     } catch (e) {
       toast.error(locale === "ar" ? "تعذّر إرسال الاقتراح" : "Couldn't submit the proposal", {

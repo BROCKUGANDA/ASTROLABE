@@ -43,5 +43,28 @@ export async function register(): Promise<void> {
     const { startExecutionWorker } = await import("./lib/execution/queue");
     startExecutionWorker();
     logger.info("async execution worker started", { phase: "instrumentation.register" });
+
+    // Connector sync scheduler (§9): the reconciliation fallback behind
+    // webhook-first connectors. It enqueues through the same idempotent queue,
+    // so a tick that fires twice runs a connector once. Unref'd like the
+    // worker; nothing runs when the flag is unset.
+    const { runSchedulerTick } = await import("./lib/connectors/scheduler");
+    const schedulerTimer = setInterval(() => {
+      try {
+        const tick = runSchedulerTick();
+        if (tick.enqueued > 0) {
+          logger.info("connector sync scheduled", {
+            enqueued: tick.enqueued,
+            phase: "connector_scheduler",
+          });
+        }
+      } catch (err) {
+        logger.error("connector scheduler tick failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }, 60_000);
+    schedulerTimer.unref?.();
+    logger.info("connector sync scheduler started", { phase: "instrumentation.register" });
   }
 }

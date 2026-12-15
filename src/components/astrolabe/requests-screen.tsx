@@ -422,10 +422,12 @@ export function RequestsScreen() {
           throw new Error(json.error?.message ?? `HTTP ${res.status}`);
         }
         await fetchRequests();
+        // Name the group that actually owns it, not a fixed "IT".
+        const owner = json.data?.ownerGroup;
         toast.success(
           locale === "ar"
-            ? "أُرسلت إلى IT — سيتولّونها الآن."
-            : "Sent back to IT — they'll pick it up now.",
+            ? `أُعيد الإرسال${owner ? ` إلى ${owner}` : ""} — سيتولّونها الآن.`
+            : `Resubmitted${owner ? ` to ${owner}` : ""} — they'll pick it up now.`,
         );
       } catch (err) {
         toast.error(locale === "ar" ? "تعذّر إعادة الإرسال" : "Couldn't resubmit", {

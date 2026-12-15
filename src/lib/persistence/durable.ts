@@ -44,7 +44,13 @@ export type DurableTable =
   | "escalation"
   | "execution_job"
   | "mobility_case"
-  | "directory";
+  | "directory"
+  | "handover"
+  | "map_fix"
+  | "webhook_subscription"
+  | "session_revocation"
+  | "notification_prefs"
+  | "erasure_request";
 
 export interface DurableRow {
   key: string;
@@ -188,6 +194,12 @@ export interface RehydrateReport {
   executionJobs: number;
   mobilityCases: number;
   directoryVersions: number;
+  handoverRecord: boolean;
+  mapFixProposals: number;
+  webhookSubscriptions: number;
+  sessionRevocations: number;
+  notificationPreferences: number;
+  erasureRequests: number;
 }
 
 /**
@@ -211,6 +223,12 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     mobilityCasesRaw,
     directoryRowsRaw,
     outboxRowsRaw,
+    handoverRowsRaw,
+    mapFixRowsRaw,
+    subscriptionRowsRaw,
+    revocationRowsRaw,
+    notificationRowsRaw,
+    erasureRowsRaw,
   ] = await Promise.all([
     backend.loadAll("audit"),
     backend.loadAll("event_admitted"),
@@ -225,6 +243,12 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     backend.loadAll("mobility_case"),
     backend.loadAll("directory"),
     backend.loadAll("event_outbox"),
+    backend.loadAll("handover"),
+    backend.loadAll("map_fix"),
+    backend.loadAll("webhook_subscription"),
+    backend.loadAll("session_revocation"),
+    backend.loadAll("notification_prefs"),
+    backend.loadAll("erasure_request"),
   ]);
 
   const auditMod = await import("@/lib/privacy/audit");
@@ -249,9 +273,7 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
   // delivered when the process stopped is still pending after the restart.
   const integrationsMod = await import("@/lib/integrations/events");
   const outboxRestore = integrationsMod.restoreOutbox(
-    outboxRowsRaw.map((r) => r.payload) as Parameters<
-      typeof integrationsMod.restoreOutbox
-    >[0],
+    outboxRowsRaw.map((r) => r.payload) as Parameters<typeof integrationsMod.restoreOutbox>[0],
   );
 
   const workflowsMod = await import("@/lib/ops/workflows");
@@ -303,6 +325,48 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     >[0],
   );
 
+  const handoverMod = await import("@/lib/ops/handover");
+  const handoverRow = handoverRowsRaw[handoverRowsRaw.length - 1];
+  handoverMod.restoreHandoverRecord(
+    handoverRow
+      ? (handoverRow.payload as Parameters<typeof handoverMod.restoreHandoverRecord>[0])
+      : null,
+  );
+
+  const mapFixMod = await import("@/lib/ops/map-fix");
+  const mapFixProposals = mapFixMod.restoreProposals(
+    mapFixRowsRaw.map((r) => r.payload) as Parameters<typeof mapFixMod.restoreProposals>[0],
+  );
+
+  const subscriptionsMod = await import("@/lib/integrations/subscriptions");
+  const webhookSubscriptions = subscriptionsMod.restoreSubscriptions(
+    subscriptionRowsRaw.map((r) => r.payload) as Parameters<
+      typeof subscriptionsMod.restoreSubscriptions
+    >[0],
+  ).subscriptions;
+
+  const sessionStoreMod = await import("@/lib/privacy/session-store");
+  const sessionRevocations = sessionStoreMod.restoreRevocations(
+    revocationRowsRaw.map((r) => r.payload) as Parameters<
+      typeof sessionStoreMod.restoreRevocations
+    >[0],
+  );
+
+  const notificationsMod = await import("@/lib/notifications/store");
+  const notificationPreferences = notificationsMod.restorePreferences(
+    notificationRowsRaw.map((r) => ({
+      employeeId: r.key,
+      prefs: r.payload as Parameters<
+        typeof notificationsMod.restorePreferences
+      >[0][number]["prefs"],
+    })),
+  );
+
+  const erasureMod = await import("@/lib/privacy/retention");
+  const erasureRequests = erasureMod.restoreErasureRequests(
+    erasureRowsRaw.map((r) => r.payload) as Parameters<typeof erasureMod.restoreErasureRequests>[0],
+  );
+
   const report: RehydrateReport = {
     backend: backend.name,
     auditRows: auditRowsRaw.length,
@@ -320,6 +384,12 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     executionJobs,
     mobilityCases,
     directoryVersions,
+    handoverRecord: Boolean(handoverRow),
+    mapFixProposals,
+    webhookSubscriptions,
+    sessionRevocations,
+    notificationPreferences,
+    erasureRequests,
   };
   logger.info("durable rehydrate complete", { ...report });
   return report;

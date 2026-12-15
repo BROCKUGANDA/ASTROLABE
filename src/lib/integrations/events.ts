@@ -191,12 +191,7 @@ export function validateEnvelope(envelope: unknown): {
    ============================================================ */
 
 export type OutboxState =
-  | "pending"
-  | "publishing"
-  | "published"
-  | "failed"
-  | "dead_letter"
-  | "discarded";
+  "pending" | "publishing" | "published" | "failed" | "dead_letter" | "discarded";
 
 export interface OutboxEntry {
   envelope: EventEnvelope;

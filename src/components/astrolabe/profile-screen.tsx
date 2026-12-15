@@ -3,8 +3,6 @@
 import { motion } from "framer-motion";
 import {
   UserCircle,
-  Mail,
-  Phone,
   MapPin,
   Calendar,
   Briefcase,
@@ -14,11 +12,13 @@ import {
   Download,
   LogOut,
   RefreshCw,
+  Loader2,
 } from "lucide-react";
 import { useAppStore, type ActiveSession } from "@/lib/store/app-store";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { reauthenticate } from "@/lib/session-client";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
 interface ProfileData {
   displayName: string;
@@ -27,8 +27,6 @@ interface ProfileData {
   roleAr?: string;
   team: string;
   location: string;
-  email: string;
-  phone: string;
   startDate: string;
   manager: { name: string; role: string };
   hrbp: { name: string; role: string };
@@ -49,6 +47,56 @@ export function ProfileScreen() {
   const [exporting, setExporting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [reauthenticating, setReauthenticating] = useState(false);
+  const [correctionOpen, setCorrectionOpen] = useState(false);
+  const [correctionField, setCorrectionField] = useState("");
+  const [correctionDetail, setCorrectionDetail] = useState("");
+  const [correctionSending, setCorrectionSending] = useState(false);
+
+  /**
+   * Ask the platform to correct a detail. The request is recorded in the
+   * audit chain against this session and answered with a receipt the
+   * employee can quote; the server says exactly that, and so does this
+   * screen. It does not pretend a case was opened.
+   */
+  async function submitCorrection() {
+    if (!correctionField.trim()) {
+      toast.error(ar ? "اختر العنصر الذي تريد تصحيحه." : "Pick the item to correct.");
+      return;
+    }
+    setCorrectionSending(true);
+    try {
+      const res = await fetch("/api/v1/me/correction", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ field: correctionField, detail: correctionDetail }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        data?: { receipt: string; handling: string };
+        error?: { message?: string };
+      };
+      if (!res.ok || json.ok === false || !json.data) {
+        throw new Error(json.error?.message ?? `HTTP ${res.status}`);
+      }
+      setCorrectionOpen(false);
+      setCorrectionField("");
+      setCorrectionDetail("");
+      toast.success(
+        ar ? `سُجّل الطلب ${json.data.receipt}` : `Request recorded ${json.data.receipt}`,
+        {
+          description: json.data.handling,
+          duration: 8000,
+        },
+      );
+    } catch (err) {
+      toast.error(ar ? "تعذّر تسجيل الطلب" : "Couldn't record the request", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setCorrectionSending(false);
+    }
+  }
 
   /**
    * Export the employee's own record.
@@ -131,8 +179,6 @@ export function ProfileScreen() {
             roleAr: e.roleAr,
             team: e.team,
             location: e.location,
-            email: `${e.id.toLowerCase()}@astrolabe.internal`,
-            phone: "+971 50 123 4567",
             startDate: e.startDate,
             manager: e.manager || { name: "Not assigned", role: "" },
             hrbp: e.hrbp || { name: "Not assigned", role: "" },
@@ -225,24 +271,13 @@ export function ProfileScreen() {
           </div>
         </div>
         {/*
-          There is no edit form, so there is no Edit button that opens one.
-          What is true is that these details are owned by the organisation's
-          own systems (the identity provider and the HRIS), so the honest
-          affordance is a link to the named human who can change them.
+          These details are owned by the organisation's own systems (the
+          identity provider and the HRIS). The honest affordance is a real
+          correction request, recorded against this session with a receipt,
+          plus the named human to follow up with.
         */}
         <button
-          onClick={() =>
-            toast(
-              ar
-                ? "تُدار بياناتك من أنظمة مؤسستك"
-                : "Your details are maintained by your organisation",
-              {
-                description: ar
-                  ? "يعرض ASTROLABE نسخة من نظام الموارد البشرية ومزوّد الهوية. لطلب تغيير، تواصل مع شريك الموارد البشرية."
-                  : "ASTROLABE shows a copy from your HRIS and your identity provider. Ask your HR business partner to change them.",
-              },
-            )
-          }
+          onClick={() => setCorrectionOpen(true)}
           className="ast-focus inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[12px] font-medium shrink-0"
           style={{
             background: "var(--surface-2)",
@@ -251,14 +286,12 @@ export function ProfileScreen() {
           }}
         >
           <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span className="hidden sm:inline">{ar ? "مصدر البيانات" : "Where this comes from"}</span>
+          <span className="hidden sm:inline">{ar ? "اطلب تصحيحاً" : "Request a correction"}</span>
         </button>
       </motion.div>
 
       {/* Details grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <DetailCard icon={Mail} label={ar ? "البريد" : "Email"} value={data.email} />
-        <DetailCard icon={Phone} label={ar ? "الهاتف" : "Phone"} value={data.phone} />
         <DetailCard icon={Briefcase} label={ar ? "الدور" : "Role"} value={role} />
         <DetailCard icon={Users} label={ar ? "الفريق" : "Team"} value={data.team} />
         <DetailCard icon={MapPin} label={ar ? "الموقع" : "Location"} value={data.location} />
@@ -413,6 +446,90 @@ export function ProfileScreen() {
           {ar ? "تسجيل الخروج" : "Sign out"}
         </button>
       </div>
+
+      {/* Correction request */}
+      <Dialog open={correctionOpen} onOpenChange={setCorrectionOpen}>
+        <DialogContent
+          className="sm:max-w-[520px]"
+          style={{
+            background: "var(--surface-1)",
+            border: "1px solid var(--border)",
+            color: "var(--text-hi)",
+          }}
+        >
+          <DialogTitle style={{ color: "var(--text-hi)" }}>
+            {ar ? "اطلب تصحيحاً" : "Request a correction"}
+          </DialogTitle>
+          <DialogDescription style={{ color: "var(--text-mid)" }}>
+            {ar
+              ? "يُسجَّل طلبك في سجل التدقيق مقابل جلستك وتُعطى رقماً مرجعياً يمكنك الاستشهاد به عند المتابعة."
+              : "Your request is recorded in the audit chain against your session and answered with a receipt you can quote when you follow up."}
+          </DialogDescription>
+          <div className="space-y-3 mt-2">
+            <label className="block text-[12px] font-medium" style={{ color: "var(--text-mid)" }}>
+              {ar ? "ما الذي يحتاج تصحيحاً؟" : "What needs correcting?"}
+              <select
+                value={correctionField}
+                onChange={(e) => setCorrectionField(e.target.value)}
+                className="ast-focus mt-1.5 h-10 w-full rounded-md px-2 text-[13px]"
+                style={{
+                  background: "var(--surface-2)",
+                  border: "1px solid var(--border)",
+                  color: "var(--text-hi)",
+                }}
+              >
+                <option value="">{ar ? "اختر عنصراً" : "Choose an item"}</option>
+                {["name", "role", "team", "location", "start date", "manager", "HRBP"].map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-[12px] font-medium" style={{ color: "var(--text-mid)" }}>
+              {ar ? "التفاصيل (اختياري)" : "Details (optional)"}
+              <textarea
+                value={correctionDetail}
+                onChange={(e) => setCorrectionDetail(e.target.value)}
+                maxLength={2000}
+                rows={3}
+                className="ast-focus mt-1.5 w-full rounded-md p-2 text-[13px]"
+                style={{
+                  background: "var(--surface-2)",
+                  border: "1px solid var(--border)",
+                  color: "var(--text-hi)",
+                }}
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCorrectionOpen(false)}
+                className="ast-focus inline-flex items-center gap-2 h-10 px-4 rounded-full text-[13px] font-medium"
+                style={{
+                  background: "var(--surface-2)",
+                  border: "1px solid var(--border)",
+                  color: "var(--text-hi)",
+                }}
+              >
+                {ar ? "إلغاء" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void submitCorrection()}
+                disabled={correctionSending}
+                className="ast-focus inline-flex items-center gap-2 h-10 px-4 rounded-full text-[13px] font-semibold disabled:opacity-60"
+                style={{ background: "var(--brand-500)", color: "var(--surface-0)" }}
+              >
+                {correctionSending ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                ) : null}
+                {ar ? "أرسل الطلب" : "Send request"}
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -567,7 +684,7 @@ function DetailCard({
   label,
   value,
 }: {
-  icon: typeof Mail;
+  icon: typeof Briefcase;
   label: string;
   value: string;
 }) {

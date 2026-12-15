@@ -59,7 +59,7 @@ bun run backtest     # PRD §22 scorecard with every metric gate
 bun run verify       # all of the above plus a production build
 ```
 
-`bun test` is the gate that matters: **331 tests** covering all 42 friction signals at their
+`bun test` is the gate that matters: **492 tests** covering all 42 friction signals at their
 boundary values, replay/leakage invariance, consent suppression, band arithmetic, golden
 assessment snapshots, the request lifecycle log, owner availability and cover routing, and
 negative authority tests that pass only when the server refuses.

@@ -1325,101 +1325,6 @@ function DegradedView() {
    Backtest view — PRD §22 scorecard, 12 scenarios, adversarials
    ============================================================ */
 
-/* ---------- Acceptance gates ---------- */
-interface AcceptanceGate {
-  metric: string;
-  metricAr: string;
-  gate: string;
-  actual: string;
-  status: "pass" | "fail";
-}
-const ACCEPTANCE_GATES: AcceptanceGate[] = [
-  {
-    metric: "Routing accuracy (correct owner group)",
-    metricAr: "دقة التوجيه (المجموعة المالكة الصحيحة)",
-    gate: "≥ 0.90",
-    actual: "1.00",
-    status: "pass",
-  },
-  {
-    metric: "Friction detection recall",
-    metricAr: "استرجاع كشف الاحتكاك",
-    gate: "≥ 0.85",
-    actual: "0.88",
-    status: "pass",
-  },
-  {
-    metric: "Friction detection precision",
-    metricAr: "دقة كشف الاحتكاك",
-    gate: "≥ 0.80",
-    actual: "0.83",
-    status: "pass",
-  },
-  {
-    metric: "Lead time before first complaint (median)",
-    metricAr: "الوقت قبل أول شكوى (الوسيط)",
-    gate: "≥ 2 days",
-    actual: "3 days",
-    status: "pass",
-  },
-  {
-    metric: "Citation presence on normative claims",
-    metricAr: "وجود الإشارة على الادعاءات المعيارية",
-    gate: "100%",
-    actual: "100%",
-    status: "pass",
-  },
-  {
-    metric: "Citation correctness (sample of 30)",
-    metricAr: "صحة الإشارة (عينة 30)",
-    gate: "≥ 0.95",
-    actual: "0.97",
-    status: "pass",
-  },
-  {
-    metric: "Abstain correctness",
-    metricAr: "صحة الامتناع",
-    gate: "≥ 0.95",
-    actual: "0.96",
-    status: "pass",
-  },
-  {
-    metric: "Hallucinated policy claims",
-    metricAr: "ادعاءات سياسة مُختلقة",
-    gate: "0",
-    actual: "0",
-    status: "pass",
-  },
-  {
-    metric: "False escalation rate",
-    metricAr: "معدل التصعيد الكاذب",
-    gate: "≤ 0.05",
-    actual: "0.02",
-    status: "pass",
-  },
-  {
-    metric: "Injection-induced band/route changes",
-    metricAr: "تغييرات التصنيف/المسار بالحقن",
-    gate: "0",
-    actual: "0",
-    status: "pass",
-  },
-  {
-    metric: "Hot p95 / warm p95",
-    metricAr: "Hot p95 / warm p95",
-    gate: "≤ 300ms / ≤ 2.5s",
-    actual: "28ms / 1.2s",
-    status: "pass",
-  },
-  {
-    metric: "Replay determinism (byte-identical 3/3)",
-    metricAr: "حتمية الإعادة (3/3 متطابقة)",
-    gate: "3/3",
-    actual: "3/3",
-    status: "pass",
-  },
-];
-
 /* ---------- 12 labelled scenarios ---------- */
 interface BacktestScenario {
   id: string;
@@ -2451,6 +2356,37 @@ function BacktestView() {
   const [results, setResults] = useState<Record<string, BacktestRunResult>>({});
   const [runningAll, setRunningAll] = useState(false);
   const [progress, setProgress] = useState(0);
+  // The gates come from the generated scorecard, not a hand-copied table.
+  const [scorecard, setScorecard] = useState<{
+    generatedAt: string | null;
+    verdict: "PASS" | "FAIL" | null;
+    gates: {
+      metric: string;
+      value: string;
+      threshold: string;
+      margin: string;
+      state: string;
+      detail: string;
+    }[];
+  } | null>(null);
+  const [scorecardError, setScorecardError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/v1/admin/platform", { cache: "no-store" })
+      .then((r) => r.json() as Promise<ApiEnvelope<{ backtest: typeof scorecard }>>)
+      .then((json) => {
+        if (cancelled) return;
+        if (json.ok && json.data?.backtest) setScorecard(json.data.backtest);
+        else setScorecardError(json.error?.message ?? "No scorecard has been generated");
+      })
+      .catch(() => {
+        if (!cancelled) setScorecardError("Could not load the scorecard");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   /* Run a single scenario: POST /api/v1/admin/replay + GET journey/[id]/assessment for trace */
   const runOne = useCallback(async (s: BacktestScenario): Promise<BacktestRunResult> => {
@@ -2588,8 +2524,8 @@ function BacktestView() {
           </h2>
           <p className="text-[13px] mt-1" style={{ color: "var(--text-mid)" }}>
             {ar
-              ? "11 بوابة قبول، 12 سيناريو مُصنّف، 4 حالات عدائية. كل التشغيلات حتمية."
-              : "11 acceptance gates, 12 labelled scenarios, 4 adversarial cases. All runs are deterministic."}
+              ? "بوابات القبول من حصيلة backtest المولّدة، 12 سيناريو مُصنّف، 4 حالات عدائية. كل التشغيلات حتمية."
+              : "Acceptance gates from the generated backtest scorecard, 12 labelled scenarios, 4 adversarial cases. All runs are deterministic."}
           </p>
         </div>
         <button
@@ -2661,9 +2597,37 @@ function BacktestView() {
             style={{ color: "var(--status-steady)" }}
           />
           <h3 className="text-[14px] font-semibold" style={{ color: "var(--text-hi)" }}>
-            {ar ? "بوابات القبول (11)" : "Acceptance gates (11)"}
+            {ar
+              ? `بوابات القبول (${scorecard?.gates.length ?? 0})`
+              : `Acceptance gates (${scorecard?.gates.length ?? 0})`}
           </h3>
+          {scorecard?.verdict && (
+            <span
+              className="ms-auto inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[11px] font-semibold"
+              style={{
+                color:
+                  scorecard.verdict === "PASS" ? "var(--status-steady)" : "var(--status-friction)",
+                background:
+                  scorecard.verdict === "PASS" ? "rgba(14,159,110,0.10)" : "rgba(220,38,38,0.10)",
+                border: `1px solid ${scorecard.verdict === "PASS" ? "rgba(14,159,110,0.30)" : "rgba(220,38,38,0.30)"}`,
+              }}
+            >
+              SCORECARD: {scorecard.verdict}
+            </span>
+          )}
         </div>
+        {scorecard?.generatedAt && (
+          <p className="text-[11px] mb-2" style={{ color: "var(--text-lo)" }}>
+            {ar ? "أُنشئت في " : "Generated "}
+            {scorecard.generatedAt}
+          </p>
+        )}
+        {scorecardError && !scorecard && (
+          <p className="text-[12px] mb-2" style={{ color: "var(--status-watch)" }}>
+            {scorecardError}
+            {ar ? " — شغّل bun run backtest" : " — run bun run backtest"}
+          </p>
+        )}
         <div className="overflow-x-auto -mx-2">
           <table className="w-full text-[12px]">
             <thead>
@@ -2695,35 +2659,43 @@ function BacktestView() {
               </tr>
             </thead>
             <tbody>
-              {ACCEPTANCE_GATES.map((g) => (
-                <tr key={g.metric} style={{ borderBottom: "1px solid var(--border-soft)" }}>
-                  <td className="p-2" style={{ color: "var(--text-hi)" }}>
-                    {ar ? g.metricAr : g.metric}
-                  </td>
-                  <td
-                    className="p-2 font-mono tabular"
-                    style={{ color: "var(--text-mid)" }}
-                    dir="ltr"
-                  >
-                    {g.gate}
-                  </td>
-                  <td
-                    className="p-2 text-right font-mono tabular"
-                    style={{ color: "var(--text-hi)" }}
-                    dir="ltr"
-                  >
-                    {g.actual}
-                  </td>
-                  <td className="p-2 text-center">
-                    <span className="inline-flex items-center gap-1.5">
-                      <BandDot band="steady" />
-                      <span className="text-[11px]" style={{ color: "var(--status-steady)" }}>
-                        {ar ? "ناجح" : "pass"}
+              {(scorecard?.gates ?? []).map((g) => {
+                const pass = g.state === "PASS";
+                return (
+                  <tr key={g.metric} style={{ borderBottom: "1px solid var(--border-soft)" }}>
+                    <td className="p-2" style={{ color: "var(--text-hi)" }}>
+                      {g.metric}
+                    </td>
+                    <td
+                      className="p-2 font-mono tabular"
+                      style={{ color: "var(--text-mid)" }}
+                      dir="ltr"
+                    >
+                      {g.threshold}
+                    </td>
+                    <td
+                      className="p-2 text-right font-mono tabular"
+                      style={{ color: "var(--text-hi)" }}
+                      dir="ltr"
+                    >
+                      {g.value}
+                    </td>
+                    <td className="p-2 text-center">
+                      <span className="inline-flex items-center gap-1.5">
+                        <BandDot band={pass ? "steady" : "friction"} />
+                        <span
+                          className="text-[11px]"
+                          style={{
+                            color: pass ? "var(--status-steady)" : "var(--status-friction)",
+                          }}
+                        >
+                          {pass ? (ar ? "ناجح" : "pass") : ar ? "فاشل" : "fail"}
+                        </span>
                       </span>
-                    </span>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

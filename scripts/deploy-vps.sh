@@ -70,6 +70,9 @@ case "$DEPLOY_ENV" in
 esac
 DATA_DIR="${DATA_DIR:-$DEFAULT_DATA_DIR}"
 PUBLIC_URL="${PUBLIC_URL:-$DEFAULT_PUBLIC_URL}"
+# The hostname the public edge routes on. Derived from PUBLIC_URL so the
+# container's routing labels and the URL the smoke suite checks cannot drift.
+PUBLIC_URL_HOST="$(printf '%s' "$PUBLIC_URL" | sed -E 's#^https?://##; s#/.*$##')"
 echo "==> environment: $DEPLOY_ENV (container $CONTAINER, 127.0.0.1:$PORT)"
 
 cd "$APP_DIR"
@@ -107,14 +110,39 @@ if [ ! -f "$DATA_DIR/.env" ]; then
     DATABASE_URL="file:$DATA_DIR/db/custom.db" bun run db:push >/dev/null)
 fi
 
+# The container runs as the non-root `bun` user (uid 1000). A data dir created
+# by root, or by db:push above, is unreadable to it and /api/readyz reports
+# db:down with "Unable to open the database file". Own the mounted dir to the
+# container user every deploy, not just the first.
+docker run --rm -u 0 -v "$DATA_DIR/db:/app/db" --entrypoint sh "$IMAGE:$TAG" \
+  -c 'chown -R 1000:1000 /app/db 2>/dev/null || true' >/dev/null 2>&1 || true
+
 # One place for the container flags, so the rollback starts the previous image
 # with exactly the same network, env, volume and security posture.
 run_container() {
   local image="$1"
+  # On a host where a shared Traefik edge owns the public ports, the production
+  # container is routed by these labels instead of by a host port. The edge
+  # (Coolify's Traefik here) discovers it over the shared network; staging is
+  # never publicly routed, so it gets none.
+  # Routers are named per container so a rollback does not fight the old one.
+  local labels=()
+  if [ "$DEPLOY_ENV" = "production" ]; then
+    labels=(
+      --label "traefik.enable=true"
+      --label "traefik.docker.network=$EDGE_NET"
+      --label "traefik.http.routers.astrolabe.rule=Host(\`$PUBLIC_URL_HOST\`)"
+      --label "traefik.http.routers.astrolabe.entrypoints=https"
+      --label "traefik.http.routers.astrolabe.tls.certresolver=letsencrypt"
+      --label "traefik.http.routers.astrolabe.service=astrolabe"
+      --label "traefik.http.services.astrolabe.loadbalancer.server.port=3000"
+    )
+  fi
   docker run -d --name "$CONTAINER" \
     --restart unless-stopped \
     --network "$EDGE_NET" \
     --network-alias "$ALIAS" \
+    "${labels[@]}" \
     --publish "127.0.0.1:$PORT:3000" \
     --env-file "$DATA_DIR/.env" \
     --volume "$DATA_DIR/db:/app/db" \

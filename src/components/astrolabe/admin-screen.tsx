@@ -12,9 +12,11 @@ import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { format } from "date-fns";
 import {
   consentRecords,
+  CORPUS_VERSION,
   employees,
   events,
   NOW,
+  PACK_VERSION,
   policies,
   pulseResponses,
   serviceRequests,
@@ -41,6 +43,7 @@ import {
   ClipboardList,
   Copy,
   Check,
+  Minus,
   Trash2,
   Plus,
   ArrowUpDown,
@@ -57,7 +60,6 @@ import {
 import { useAppStore } from "@/lib/store/app-store";
 import { OPS_SECTION_META, type OpsSection } from "@/lib/ops/sections";
 import { BandChip, type Band as BandT } from "@/components/astrolabe/widgets";
-import { Switch } from "@/components/ui/switch";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { PilotPlanPage } from "@/components/astrolabe/pilot-plan-page";
@@ -105,8 +107,6 @@ interface ApiEnvelope<T> {
 
 /* ---------- Ingestion report, measured from the pack ---------- */
 
-const PACK_VERSION = "synthetic-2024-q4-v1";
-const CORPUS_VERSION = "policies-2024-q4-v1";
 /** The pack is a snapshot. Every date on this screen is anchored to its
     reference time rather than the wall clock, or the loader would appear to
     have loaded nothing for two years. */
@@ -226,72 +226,40 @@ interface FeatureFlag {
   labelAr: string;
   description: string;
   descriptionAr: string;
-  defaultOn: boolean;
 }
+/**
+ * The switches the running server actually resolves, reported read-only.
+ * They are configuration (environment), so this console observes them; it
+ * does not pretend a browser click changed the platform.
+ */
 const FEATURE_FLAGS: FeatureFlag[] = [
   {
-    key: "ai_compose",
-    label: "AI Compose",
-    labelAr: "تأليف الذكاء",
-    description: "Policy answer composition via model",
-    descriptionAr: "تأليف إجابات السياسة عبر النموذج",
-    defaultOn: true,
+    key: "demo_mode",
+    label: "Synthetic demo door",
+    labelAr: "بوابة العرض الاصطناعي",
+    description: "ASTROLABE_DEMO_MODE · personas and demo sign-in offered",
+    descriptionAr: "ASTROLABE_DEMO_MODE · تُعرض الشخصيات وتسجيل الدخول التجريبي",
   },
   {
-    key: "semantic_cache",
-    label: "Semantic cache",
-    labelAr: "ذاكرة دلالية",
-    description: "Semantic answer cache",
-    descriptionAr: "ذاكرة الإجابات الدلالية",
-    defaultOn: true,
+    key: "demo_consoles",
+    label: "Demo consoles (Ops, Judge)",
+    labelAr: "لوحات العرض (العمليات، القاضي)",
+    description: "ASTROLABE_DEMO_ADMIN · privileged consoles without a key",
+    descriptionAr: "ASTROLABE_DEMO_ADMIN · لوحات محمية بدون مفتاح",
   },
   {
-    key: "pulse_capture",
-    label: "Pulse capture",
-    labelAr: "التقاط النبضة",
-    description: "Opt-in pulse prompts",
-    descriptionAr: "مطالبات النبضة الاختيارية",
-    defaultOn: true,
+    key: "admin_key",
+    label: "Admin key configured",
+    labelAr: "مفتاح الإدارة مهيّأ",
+    description: "Admin token env var · unset closes the console in production",
+    descriptionAr: "متغير مفتاح الإدارة · غير المهيّأ يغلق اللوحة في الإنتاج",
   },
   {
-    key: "auto_draft_escalation",
-    label: "Auto-draft escalation",
-    labelAr: "تصعيد تلقائي",
-    description: "Auto-draft escalation packets",
-    descriptionAr: "صياغة حزم التصعيد تلقائياً",
-    defaultOn: true,
-  },
-  {
-    key: "manager_view",
-    label: "Manager view",
-    labelAr: "رؤية المدير",
-    description: "Manager aggregate view",
-    descriptionAr: "رؤية المدير المجمّعة",
-    defaultOn: true,
-  },
-  {
-    key: "analytics_rollup",
-    label: "Analytics rollup",
-    labelAr: "تجميع التحليلات",
-    description: "Cohort analytics rollups",
-    descriptionAr: "تجميعات تحليل الفئات",
-    defaultOn: true,
-  },
-  {
-    key: "arabic_locale",
-    label: "Arabic locale",
-    labelAr: "اللغة العربية",
-    description: "Arabic UI + citations",
-    descriptionAr: "واجهة وإشارات عربية",
-    defaultOn: true,
-  },
-  {
-    key: "judge_mode",
-    label: "Judge mode",
-    labelAr: "وضع القاضي",
-    description: "Judge mode scenario switcher",
-    descriptionAr: "مبدّل سيناريوهات وضع القاضي",
-    defaultOn: true,
+    key: "judge_key",
+    label: "Judge key configured",
+    labelAr: "مفتاح القاضي مهيّأ",
+    description: "Judge key env var · separate, revocable key",
+    descriptionAr: "متغير مفتاح القاضي · مفتاح منفصل قابل للإبطال",
   },
 ];
 
@@ -305,58 +273,6 @@ interface AuditEventRow {
   prevHash: string;
   at: string;
 }
-const AUDIT_EVENTS: AuditEventRow[] = [
-  {
-    id: "ae-001",
-    actor: "system",
-    action: "ingestion",
-    subject: "pack",
-    subjectId: "synthetic-2024-q4-v1",
-    hash: "0xabc4129f7e8d2c1b",
-    prevHash: "0x0000000000000000",
-    at: "2024-10-19T10:00:00Z",
-  },
-  {
-    id: "ae-002",
-    actor: "Fatima Al-Mansouri",
-    action: "read_record",
-    subject: "employee",
-    subjectId: "E-1042",
-    hash: "0xdef8734ab201f55c",
-    prevHash: "0xabc4129f7e8d2c1b",
-    at: "2024-10-19T10:42:11Z",
-  },
-  {
-    id: "ae-003",
-    actor: "system",
-    action: "assess",
-    subject: "employee",
-    subjectId: "E-1043",
-    hash: "0x1237c9e4a1b8d2f0",
-    prevHash: "0xdef8734ab201f55c",
-    at: "2024-10-19T11:08:43Z",
-  },
-  {
-    id: "ae-004",
-    actor: "Maria Santos",
-    action: "consent",
-    subject: "consent",
-    subjectId: "CN-001",
-    hash: "0x456b1d8ace2f7741",
-    prevHash: "0x1237c9e4a1b8d2f0",
-    at: "2024-10-19T13:59:02Z",
-  },
-  {
-    id: "ae-005",
-    actor: "system",
-    action: "escalation",
-    subject: "escalation",
-    subjectId: "ESC-2024-038",
-    hash: "0x789f0a2c4e1b9d33",
-    prevHash: "0x456b1d8ace2f7741",
-    at: "2024-10-19T14:14:55Z",
-  },
-];
 
 interface HealthDependency {
   key: string;
@@ -365,43 +281,46 @@ interface HealthDependency {
 }
 interface HealthEndpoint {
   path: string;
-  status: number;
+  status: number | null;
   body: string;
   label: string;
   labelAr: string;
-  latencyMs: number;
+  latencyMs: number | null;
   dependencies?: HealthDependency[];
+  /** The dependency checks reported by /api/readyz, when the endpoint is readiness. */
+  checks?: Record<string, "ok" | "down">;
 }
+/** The status codes are filled in from the live endpoints, never hard-coded. */
 const HEALTH_ENDPOINTS: HealthEndpoint[] = [
   {
-    path: "GET /healthz",
-    status: 200,
-    body: "ok",
+    path: "GET /api/healthz",
+    status: null,
+    body: "",
     label: "Liveness",
     labelAr: "الحيوية",
-    latencyMs: 8,
+    latencyMs: null,
   },
   {
-    path: "GET /readyz",
-    status: 200,
-    body: "DB ✓ · Redis ✓ · Corpus ✓ · Map ✓",
+    path: "GET /api/readyz",
+    status: null,
+    body: "",
     label: "Readiness",
     labelAr: "الجاهزية",
-    latencyMs: 12,
+    latencyMs: null,
     dependencies: [
       { key: "db", label: "DB", labelAr: "ق.البيانات" },
-      { key: "redis", label: "Redis", labelAr: "ريديس" },
       { key: "corpus", label: "Corpus", labelAr: "النصوص" },
       { key: "map", label: "Map", labelAr: "الخريطة" },
+      { key: "engine", label: "Engine", labelAr: "المحرّك" },
     ],
   },
   {
-    path: "GET /version",
-    status: 200,
-    body: "v1.0.0",
+    path: "GET /api/version",
+    status: null,
+    body: "",
     label: "Version",
     labelAr: "الإصدار",
-    latencyMs: 5,
+    latencyMs: null,
   },
 ];
 
@@ -507,53 +426,55 @@ function relinkChain(src: AuditEventRow[]): AuditEventRow[] {
   }));
 }
 
-/** Apply a tamper to a fresh copy of the chain. Returns the tampered copy and the set of affected ids. */
-function applyTamper(type: TamperType): { chain: AuditEventRow[]; tamperedIds: string[] } {
-  const chain = cloneChain(AUDIT_EVENTS);
+/**
+ * Apply a tamper to a fresh copy of the loaded chain. Returns the tampered copy
+ * and the set of affected ids.
+ *
+ * The targets are positions in the chain, not fixed sample ids: a real chain
+ * is whatever the server recorded, so the drill picks the same structural
+ * mistakes an attacker would make (edit a link, drop a row, reorder two rows,
+ * splice in a forged one) at whatever rows exist.
+ */
+function applyTamper(
+  recorded: AuditEventRow[],
+  type: TamperType,
+): { chain: AuditEventRow[]; tamperedIds: string[] } {
+  const chain = cloneChain(recorded);
   const tamperedIds: string[] = [];
+  const mid = Math.min(2, chain.length - 1);
+  if (chain.length < 3) return { chain, tamperedIds };
+
   if (type === "alter_hash") {
-    // ae-003's prevHash is rewritten to a fake value, breaking the link
-    // at ae-003. (Matches the spec's example verification message.)
-    const target = chain.find((e) => e.id === "ae-003");
-    if (target) {
-      target.prevHash = "0xFAKEFAKEFAKEFAKE";
-      tamperedIds.push("ae-003");
-    }
+    // Rewrite one row's link to its predecessor: the break is detected there.
+    chain[mid].prevHash = "0xFAKEFAKEFAKEFAKE";
+    tamperedIds.push(chain[mid].id);
   } else if (type === "delete_event") {
-    // Remove ae-002 → ae-003's prevHash no longer links to the prior event (ae-001).
-    const idx = chain.findIndex((e) => e.id === "ae-002");
-    if (idx >= 0) {
-      chain.splice(idx, 1);
-      const orphan = chain.find((e) => e.id === "ae-003");
-      if (orphan) tamperedIds.push(orphan.id);
-    }
+    // Drop a row: the one that followed it now points at a missing hash.
+    const [removed] = chain.splice(mid, 1);
+    const orphan = chain[mid];
+    if (orphan) tamperedIds.push(orphan.id);
+    void removed;
   } else if (type === "reorder_events") {
-    // Swap ae-002 and ae-003 → both become orphans of the new ordering.
-    const a = chain.findIndex((e) => e.id === "ae-002");
-    const b = chain.findIndex((e) => e.id === "ae-003");
-    if (a >= 0 && b >= 0) {
-      const tmp = chain[a];
-      chain[a] = chain[b];
-      chain[b] = tmp;
-      tamperedIds.push("ae-002", "ae-003");
-    }
+    // Swap two adjacent rows: both become orphans of the new ordering.
+    const a = chain[mid - 1];
+    const b = chain[mid];
+    chain[mid - 1] = b;
+    chain[mid] = a;
+    tamperedIds.push(a.id, b.id);
   } else if (type === "inject_fake") {
-    // Insert a synthetic event between ae-002 and ae-003 with a wrong prev hash.
-    const idx = chain.findIndex((e) => e.id === "ae-003");
-    if (idx >= 0) {
-      const fake: AuditEventRow = {
-        id: "ae-fake",
-        actor: "system",
-        action: "ingestion",
-        subject: "pack",
-        subjectId: "synthetic-fake-v1",
-        hash: "0xDEADBEEFDEADBEEF",
-        prevHash: "0xWRONGPREV000000",
-        at: "2024-10-19T11:00:00Z",
-      };
-      chain.splice(idx, 0, fake);
-      tamperedIds.push("ae-fake");
-    }
+    // Splice in a forged row whose link is wrong.
+    const fake: AuditEventRow = {
+      id: "ae-fake",
+      actor: "system",
+      action: "ingestion",
+      subject: "system",
+      subjectId: "synthetic-fake-v1",
+      hash: "0xDEADBEEFDEADBEEF",
+      prevHash: "0xWRONGPREV000000",
+      at: new Date().toISOString(),
+    };
+    chain.splice(mid, 0, fake);
+    tamperedIds.push(fake.id);
   }
   return { chain, tamperedIds };
 }
@@ -945,13 +866,11 @@ function IngestionStatTile({
 function FeatureFlagRow({
   flag,
   isOn,
-  onToggle,
   locale,
   index,
 }: {
   flag: FeatureFlag;
   isOn: boolean;
-  onToggle: () => void;
   locale: "en" | "ar";
   index: number;
 }) {
@@ -1010,18 +929,27 @@ function FeatureFlagRow({
             </p>
           </div>
           <div
-            className="relative shrink-0"
+            className="relative shrink-0 flex items-center"
             style={{
               filter: isOn ? "drop-shadow(0 0 6px rgba(22,154,165,0.50))" : "none",
               transition: "filter 220ms var(--ease-standard)",
             }}
           >
-            <Switch
-              checked={isOn}
-              onCheckedChange={onToggle}
-              aria-label={flag.key}
-              className="ast-focus"
-            />
+            <span
+              className="inline-flex items-center justify-center h-5 w-5 rounded-full"
+              style={{
+                background: isOn ? "rgba(14,159,110,0.12)" : "var(--surface-3)",
+                border: `1px solid ${isOn ? "rgba(14,159,110,0.35)" : "var(--border)"}`,
+                color: isOn ? "var(--status-steady)" : "var(--text-lo)",
+              }}
+              aria-label={`${flag.key}: ${isOn ? "on" : "off"}`}
+            >
+              {isOn ? (
+                <Check className="w-3 h-3" strokeWidth={2.5} />
+              ) : (
+                <Minus className="w-3 h-3" strokeWidth={2.5} />
+              )}
+            </span>
           </div>
         </div>
       </Tilt3D>
@@ -1419,31 +1347,47 @@ function CorpusVersionCard() {
    ============================================================ */
 function FeatureFlagsPanel() {
   const locale = useAppStore((s) => s.locale);
-  const [flags, setFlags] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(FEATURE_FLAGS.map((f) => [f.key, f.defaultOn])),
-  );
+  // Read-only, and deliberately so: these are the switches the RUNNING SERVER
+  // actually resolved from its environment, not toggles this browser can flip.
+  // A switch here used to change local state only and toast as if it had
+  // changed the platform.
+  const [runtime, setRuntime] = useState<{
+    demoMode: boolean;
+    demoAdmin: boolean;
+    adminTokenConfigured: boolean;
+    judgeKeyConfigured: boolean;
+  } | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
 
-  const toggle = (f: FeatureFlag) => {
-    const next = !flags[f.key];
-    setFlags((prev) => ({ ...prev, [f.key]: next }));
-    toast(
-      locale === "ar"
-        ? `العلم ${f.key} أصبح ${next ? "مفعّلاً" : "معطّلاً"}`
-        : `Flag ${f.key} set to ${next ? "on" : "off"}`,
-      {
-        description: next
-          ? locale === "ar"
-            ? f.descriptionAr
-            : f.description
-          : locale === "ar"
-            ? "تم الإيقاف"
-            : "Switched off",
-      },
-    );
-  };
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/v1/admin/governance", { cache: "no-store" })
+      .then((r) => r.json() as Promise<ApiEnvelope<{ runtime: typeof runtime }>>)
+      .then((json) => {
+        if (cancelled) return;
+        if (json.ok && json.data) setRuntime(json.data.runtime);
+        else setLoadErr(json.error?.message ?? "Failed to load");
+      })
+      .catch(() => {
+        if (!cancelled) setLoadErr("Network error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const flags: Record<string, boolean> = runtime
+    ? {
+        demo_mode: runtime.demoMode,
+        demo_consoles: runtime.demoAdmin,
+        admin_key: runtime.adminTokenConfigured,
+        judge_key: runtime.judgeKeyConfigured,
+      }
+    : {};
+  const flagList = FEATURE_FLAGS.filter((f) => f.key in flags);
 
   const onCount = Object.values(flags).filter(Boolean).length;
-  const healthPct = Math.round((onCount / FEATURE_FLAGS.length) * 100);
+  const healthPct = flagList.length === 0 ? 0 : Math.round((onCount / flagList.length) * 100);
 
   return (
     <section className="ast-card p-5 sm:p-6 ast-fade-rise">
@@ -1460,9 +1404,17 @@ function FeatureFlagsPanel() {
               {locale === "ar" ? "أعلام الميزات / مفاتيح الإيقاف" : "Feature flags / kill switches"}
             </h2>
             <p className="text-[12px]" style={{ color: "var(--text-mid)" }}>
-              {locale === "ar"
-                ? `المفعّل ${onCount} من ${FEATURE_FLAGS.length} · مفاتيح الإيقاف فورية عبر كل السطوح`
-                : `${onCount} of ${FEATURE_FLAGS.length} ON · kill switches take effect across every surface instantly`}
+              {loadErr
+                ? locale === "ar"
+                  ? "تعذّر قراءة إعدادات التشغيل"
+                  : "Could not read the runtime configuration"
+                : runtime
+                  ? locale === "ar"
+                    ? `المفعّل ${onCount} من ${flagList.length} · للقراءة فقط، من إعدادات الخادم`
+                    : `${onCount} of ${flagList.length} ON · read-only, from the server's environment`
+                  : locale === "ar"
+                    ? "جارٍ قراءة إعدادات التشغيل…"
+                    : "Reading runtime configuration…"}
             </p>
           </div>
         </div>
@@ -1485,13 +1437,16 @@ function FeatureFlagsPanel() {
               style={{ color: "var(--text-hi)" }}
               dir="ltr"
             >
-              {onCount} / {FEATURE_FLAGS.length} {locale === "ar" ? "مفعّل" : "active"}
+              {onCount} / {flagList.length} {locale === "ar" ? "مفعّل" : "active"}
             </span>
           </div>
           <span
             className="text-[14px] font-semibold tabular"
             style={{
-              color: onCount === FEATURE_FLAGS.length ? "var(--status-steady)" : "var(--text-hi)",
+              color:
+                flagList.length > 0 && onCount === flagList.length
+                  ? "var(--status-steady)"
+                  : "var(--text-hi)",
             }}
             dir="ltr"
           >
@@ -1502,15 +1457,8 @@ function FeatureFlagsPanel() {
       </div>
 
       <ul className="grid grid-cols-1 md:grid-cols-2 gap-2">
-        {FEATURE_FLAGS.map((f, i) => (
-          <FeatureFlagRow
-            key={f.key}
-            flag={f}
-            isOn={!!flags[f.key]}
-            onToggle={() => toggle(f)}
-            locale={locale}
-            index={i}
-          />
+        {flagList.map((f, i) => (
+          <FeatureFlagRow key={f.key} flag={f} isOn={!!flags[f.key]} locale={locale} index={i} />
         ))}
       </ul>
     </section>
@@ -1817,12 +1765,62 @@ function TamperOptionCard({
 
 function AuditChainPanel() {
   const locale = useAppStore((s) => s.locale);
-  const [chain, setChain] = useState<AuditEventRow[]>(() => cloneChain(AUDIT_EVENTS));
+  // The real audit chain, read from the Event Centre (audit-chain rows only).
+  // The drill below operates on this copy; the recorded chain is never edited.
+  const [recorded, setRecorded] = useState<AuditEventRow[]>([]);
+  const [chain, setChain] = useState<AuditEventRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [tamperedIds, setTamperedIds] = useState<string[]>([]);
   const [verifying, setVerifying] = useState(false);
   const [result, setResult] = useState<VerifyResult | null>(null);
   const [tamperOpen, setTamperOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const loadChain = useCallback(async () => {
+    setLoading(true);
+    setLoadErr(null);
+    try {
+      const res = await fetch("/api/v1/admin/governance", { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as ApiEnvelope<{
+        rows: {
+          id: string;
+          at: string;
+          actor: string;
+          actorRole: string;
+          action: string;
+          subject: string;
+          hash: string;
+          prevHash: string;
+        }[];
+      }>;
+      if (!json.ok || !json.data) throw new Error(json.error?.message ?? "Failed to load");
+      // Newest first on screen; the verifier walks oldest first.
+      const auditRows: AuditEventRow[] = [...json.data.rows].reverse().map((r) => ({
+        id: r.id,
+        actor: r.actor,
+        action: r.action,
+        subject: r.actorRole,
+        subjectId: r.subject,
+        hash: r.hash,
+        prevHash: r.prevHash,
+        at: r.at,
+      }));
+      setRecorded(auditRows);
+      setChain(cloneChain(auditRows));
+      setTamperedIds([]);
+      setResult(null);
+    } catch (err) {
+      setLoadErr(err instanceof Error ? err.message : "Failed to load");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadChain();
+  }, [loadChain]);
 
   const isTampered = tamperedIds.length > 0;
 
@@ -1851,7 +1849,15 @@ function AuditChainPanel() {
   };
 
   const handleTamper = (type: TamperType) => {
-    const { chain: newChain, tamperedIds: ids } = applyTamper(type);
+    if (recorded.length < 3) {
+      toast.error(
+        locale === "ar"
+          ? "السلسلة الحقيقية قصيرة جداً لتدريب التلاعب"
+          : "The live chain is too short for a tamper drill yet",
+      );
+      return;
+    }
+    const { chain: newChain, tamperedIds: ids } = applyTamper(recorded, type);
     setChain(newChain);
     setTamperedIds(ids);
     setResult(null);
@@ -1877,11 +1883,14 @@ function AuditChainPanel() {
   };
 
   const handleReset = () => {
-    setChain(cloneChain(AUDIT_EVENTS));
+    setChain(cloneChain(recorded));
     setTamperedIds([]);
     setResult(null);
     toast.success(locale === "ar" ? "أُعيدت السلسلة" : "Chain reset", {
-      description: locale === "ar" ? "5/5 أحداث سليمة." : "Restored to 5/5 verified events.",
+      description:
+        locale === "ar"
+          ? `أُعيدت ${recorded.length} أحداث مسجّلة.`
+          : `Restored to the ${recorded.length} recorded events.`,
     });
   };
 
@@ -1932,9 +1941,17 @@ function AuditChainPanel() {
               {locale === "ar" ? "سلسلة التدقيق" : "Audit chain"}
             </h2>
             <p className="text-[12px]" style={{ color: "var(--text-mid)" }}>
-              {locale === "ar"
-                ? `سجل الهاش المتسلسل · ${chain.length} أحداث${isTampered ? " · مكسور" : ""}`
-                : `Hash-chained audit log · ${chain.length} events${isTampered ? " · broken" : ""}`}
+              {loadErr
+                ? locale === "ar"
+                  ? "تعذّر تحميل السلسلة الحقيقية"
+                  : "Could not load the live chain"
+                : loading
+                  ? locale === "ar"
+                    ? "جارٍ قراءة السلسلة الحقيقية…"
+                    : "Reading the live audit chain…"
+                  : locale === "ar"
+                    ? `سجل الهاش المتسلسل · ${chain.length} أحداث${isTampered ? " · نسخة التدريب مكسورة" : ""}`
+                    : `Hash-chained audit log · ${chain.length} events${isTampered ? " · drill copy broken" : ""}`}
             </p>
           </div>
         </div>
@@ -2385,6 +2402,9 @@ function HealthEndpointCard({
   locale: "en" | "ar";
 }) {
   const reduce = useReducedMotion();
+  // null status = the probe has not answered (loading or unreachable).
+  const ok = ep.status !== null && ep.status < 400;
+  const pending = ep.status === null;
   return (
     <motion.div
       initial={reduce ? { opacity: 1, y: 0 } : { opacity: 0, y: 10 }}
@@ -2409,17 +2429,45 @@ function HealthEndpointCard({
               {ep.path}
             </code>
             <div className="flex items-center gap-1.5">
-              <PulsingSteadyDot size={7} />
+              {pending ? (
+                <Loader2
+                  className="w-3 h-3 animate-spin"
+                  strokeWidth={2}
+                  style={{ color: "var(--text-lo)" }}
+                />
+              ) : ok ? (
+                <PulsingSteadyDot size={7} />
+              ) : (
+                <span
+                  className="inline-block w-[7px] h-[7px] rounded-full"
+                  style={{ background: "var(--status-friction)" }}
+                  aria-hidden="true"
+                />
+              )}
               <span
                 className="inline-flex items-center gap-1 text-[10px] font-mono tabular px-1.5 py-0.5 rounded"
                 style={{
-                  color: "var(--status-steady)",
-                  background: "rgba(14,159,110,0.10)",
-                  border: "1px solid rgba(14,159,110,0.30)",
+                  color: ok
+                    ? "var(--status-steady)"
+                    : pending
+                      ? "var(--text-lo)"
+                      : "var(--status-friction)",
+                  background: ok
+                    ? "rgba(14,159,110,0.10)"
+                    : pending
+                      ? "var(--surface-3)"
+                      : "rgba(220,38,38,0.10)",
+                  border: `1px solid ${
+                    ok
+                      ? "rgba(14,159,110,0.30)"
+                      : pending
+                        ? "var(--border)"
+                        : "rgba(220,38,38,0.30)"
+                  }`,
                 }}
                 dir="ltr"
               >
-                {ep.status} OK
+                {pending ? "…" : `${ep.status} ${ok ? "OK" : "ERR"}`}
               </span>
             </div>
           </div>
@@ -2435,7 +2483,7 @@ function HealthEndpointCard({
               style={{ color: "var(--text-hi)" }}
               dir="ltr"
             >
-              {ep.body}
+              {ep.body || "…"}
             </p>
           </div>
           <div className="relative flex items-center justify-between gap-2 mt-auto pt-1">
@@ -2454,7 +2502,7 @@ function HealthEndpointCard({
               }}
               dir="ltr"
             >
-              {ep.latencyMs}ms
+              {ep.latencyMs === null ? "…" : `${ep.latencyMs}ms`}
             </span>
           </div>
           {ep.dependencies && ep.dependencies.length > 0 && (
@@ -2466,25 +2514,45 @@ function HealthEndpointCard({
                 {locale === "ar" ? "الفحوص" : "Dependencies"}
               </p>
               <div className="grid grid-cols-2 gap-1.5">
-                {ep.dependencies.map((dep) => (
-                  <div
-                    key={dep.key}
-                    className="flex items-center gap-1.5 px-2 py-1 rounded-md"
-                    style={{
-                      background: "var(--surface-3)",
-                      border: "1px solid var(--border-soft)",
-                    }}
-                  >
-                    <PulsingSteadyDot size={6} />
-                    <span
-                      className="text-[10px] font-mono tabular truncate"
-                      style={{ color: "var(--text-mid)" }}
-                      dir="ltr"
+                {ep.dependencies.map((dep) => {
+                  // Each dependency renders the check /api/readyz actually
+                  // reported. An unknown key is "no answer", never green.
+                  const state = ep.checks?.[dep.key];
+                  const depOk = state === "ok";
+                  const depDown = state === "down";
+                  return (
+                    <div
+                      key={dep.key}
+                      className="flex items-center gap-1.5 px-2 py-1 rounded-md"
+                      style={{
+                        background: "var(--surface-3)",
+                        border: "1px solid var(--border-soft)",
+                      }}
                     >
-                      {locale === "ar" ? dep.labelAr : dep.label}
-                    </span>
-                  </div>
-                ))}
+                      {depOk ? (
+                        <PulsingSteadyDot size={6} />
+                      ) : (
+                        <span
+                          className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{
+                            background: depDown ? "var(--status-friction)" : "var(--text-lo)",
+                          }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span
+                        className="text-[10px] font-mono tabular truncate"
+                        style={{
+                          color: depDown ? "var(--status-friction)" : "var(--text-mid)",
+                        }}
+                        dir="ltr"
+                      >
+                        {locale === "ar" ? dep.labelAr : dep.label}
+                        {depDown ? " ✕" : depOk ? "" : " ?"}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -2496,6 +2564,49 @@ function HealthEndpointCard({
 
 function HealthEndpoints() {
   const locale = useAppStore((s) => s.locale);
+  // Probed on mount, not declared: status, latency and every dependency come
+  // from the response. The card this replaced printed hard-coded 200s and a
+  // "Redis ✓" for a dependency this deployment does not have.
+  const [endpoints, setEndpoints] = useState<HealthEndpoint[]>(HEALTH_ENDPOINTS);
+
+  useEffect(() => {
+    let cancelled = false;
+    const probe = async (path: string): Promise<Partial<HealthEndpoint>> => {
+      const started = performance.now();
+      try {
+        const res = await fetch(path, { cache: "no-store" });
+        const latencyMs = Math.round(performance.now() - started);
+        const json = (await res.json().catch(() => null)) as {
+          status?: string;
+          checks?: Record<string, "ok" | "down">;
+          version?: string;
+        } | null;
+        const body =
+          path === "/api/readyz"
+            ? JSON.stringify(json?.checks ?? {})
+            : path === "/api/version"
+              ? `v${json?.version ?? "?"}`
+              : (json?.status ?? "ok");
+        return { status: res.status, latencyMs, body, checks: json?.checks };
+      } catch {
+        return {
+          status: 0,
+          latencyMs: Math.round(performance.now() - started),
+          body: "unreachable",
+        };
+      }
+    };
+    Promise.all(HEALTH_ENDPOINTS.map((ep) => probe(ep.path.replace("GET ", "")))).then(
+      (results) => {
+        if (cancelled) return;
+        setEndpoints((prev) => prev.map((ep, i) => ({ ...ep, ...results[i] })));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <section className="ast-card p-5 sm:p-6 ast-fade-rise">
       <div className="flex items-center gap-2.5 mb-4">
@@ -2510,13 +2621,15 @@ function HealthEndpoints() {
             {locale === "ar" ? "نقاط نهاية الصحة" : "Health endpoints"}
           </h2>
           <p className="text-[12px]" style={{ color: "var(--text-mid)" }}>
-            {locale === "ar" ? "فحوص التشغيل الثلاثة" : "The three ops endpoints"}
+            {locale === "ar"
+              ? "فحوص التشغيل الثلاثة، مقروءة الآن من الخادم"
+              : "The three ops endpoints, read live from this server"}
           </p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-stretch">
-        {HEALTH_ENDPOINTS.map((ep, i) => (
+        {endpoints.map((ep, i) => (
           <HealthEndpointCard key={ep.path} ep={ep} index={i} locale={locale} />
         ))}
       </div>

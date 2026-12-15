@@ -7,11 +7,13 @@
  * administration needs no developer.
  *
  * Live checks call the real endpoints. Checklist sign-off, roster names and
- * training ticks are stored in this browser only (localStorage), through
- * useSyncExternalStore so server and client render the same first paint.
+ * training ticks are platform state now: they are read from and written to
+ * /api/v1/admin/handover, which writes through the durable seam, and each
+ * write is audited. They used to live in this browser's localStorage, which
+ * made "handed over" a claim about one browser.
  */
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
@@ -28,66 +30,60 @@ import {
 import { useAppStore } from "@/lib/store/app-store";
 import type { OpsSection } from "@/lib/ops/sections";
 
-/* ── browser-local handover record ─────────────────────────────────────── */
+/* ── server-backed handover record ─────────────────────────────────────── */
 
 interface SignOff {
   done: boolean;
   by: string;
-  at: string;
+  at: string | null;
 }
 
 interface HandoverState {
   roster: Record<string, string>;
   training: Record<string, boolean>;
   checklist: Record<string, SignOff>;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
 }
 
 const EMPTY: HandoverState = { roster: {}, training: {}, checklist: {} };
-const STORAGE_KEY = "astrolabe:handover:v1";
+const ENDPOINT = "/api/v1/admin/handover";
 
-let cachedRaw: string | null = null;
-let cached: HandoverState = EMPTY;
-
-function parse(raw: string | null): HandoverState {
-  if (!raw) return EMPTY;
-  try {
-    const value = JSON.parse(raw) as Partial<HandoverState>;
-    return {
-      roster: value.roster ?? {},
-      training: value.training ?? {},
-      checklist: value.checklist ?? {},
-    };
-  } catch {
-    return EMPTY;
-  }
+interface HandoverPatch {
+  roster?: Record<string, string>;
+  training?: Record<string, boolean>;
+  checklist?: Record<string, boolean>;
 }
 
-function getSnapshot(): HandoverState {
-  const raw = typeof window === "undefined" ? null : window.localStorage.getItem(STORAGE_KEY);
-  if (raw !== cachedRaw) {
-    cachedRaw = raw;
-    cached = parse(raw);
-  }
-  return cached;
-}
-
-function getServerSnapshot(): HandoverState {
-  return EMPTY;
-}
-
-function subscribe(onChange: () => void): () => void {
-  const handler = () => onChange();
-  window.addEventListener("storage", handler);
-  window.addEventListener("astrolabe-handover", handler);
-  return () => {
-    window.removeEventListener("storage", handler);
-    window.removeEventListener("astrolabe-handover", handler);
+async function readHandover(): Promise<HandoverState> {
+  const res = await fetch(ENDPOINT, { credentials: "same-origin", cache: "no-store" });
+  const body = (await res.json()) as {
+    ok?: boolean;
+    data?: HandoverState;
+    error?: { message?: string };
   };
+  if (!res.ok || body.ok === false || !body.data) {
+    throw new Error(body.error?.message ?? `HTTP ${res.status}`);
+  }
+  return body.data;
 }
 
-function write(next: HandoverState): void {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  window.dispatchEvent(new Event("astrolabe-handover"));
+async function writeHandover(patch: HandoverPatch): Promise<HandoverState> {
+  const res = await fetch(ENDPOINT, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  const body = (await res.json()) as {
+    ok?: boolean;
+    data?: HandoverState;
+    error?: { message?: string };
+  };
+  if (!res.ok || body.ok === false || !body.data) {
+    throw new Error(body.error?.message ?? `HTTP ${res.status}`);
+  }
+  return body.data;
 }
 
 /* ── content ──────────────────────────────────────────────────────────── */
@@ -345,7 +341,10 @@ function CheckRow({ check, ar }: { check: LiveCheck; ar: boolean }) {
 export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSection) => void }) {
   const locale = useAppStore((s) => s.locale);
   const ar = locale === "ar";
-  const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const [state, setState] = useState<HandoverState>(EMPTY);
+  const [stateLoading, setStateLoading] = useState(true);
+  const [stateError, setStateError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [checks, setChecks] = useState<LiveCheck[]>([
     {
       id: "health",
@@ -380,7 +379,37 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
   ]);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
-  const [signer, setSigner] = useState("");
+
+  // Load the handover record once; a failed load says so instead of
+  // silently rendering an empty checklist as if nothing had been signed off.
+  useEffect(() => {
+    let cancelled = false;
+    readHandover()
+      .then((record) => {
+        if (!cancelled) setState(record);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setStateError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setStateLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const save = useCallback(async (patch: HandoverPatch) => {
+    setSaving(true);
+    setStateError(null);
+    try {
+      setState(await writeHandover(patch));
+    } catch (err) {
+      setStateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  }, []);
 
   const update = useCallback((id: string, patch: Partial<LiveCheck>) => {
     setChecks((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
@@ -474,19 +503,26 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
   const doneCount = CHECKLIST.filter((c) => state.checklist[c.id]?.done).length;
   const trainingDone = TRAINING.filter((t) => state.training[t.id]).length;
 
-  const setRoster = (id: string, value: string) =>
-    write({ ...state, roster: { ...state.roster, [id]: value } });
-  const toggleTraining = (id: string) =>
-    write({ ...state, training: { ...state.training, [id]: !state.training[id] } });
-  const setSignOff = (id: string, done: boolean) =>
-    write({
-      ...state,
-      checklist: {
-        ...state.checklist,
-        [id]: { done, by: signer.trim(), at: done ? new Date().toISOString() : "" },
-      },
+  const setRoster = (id: string, value: string) => {
+    // Optimistic on the field, reconciled by the server's answer.
+    setState((prev) => ({ ...prev, roster: { ...prev.roster, [id]: value } }));
+  };
+  const commitRoster = (id: string, value: string) => {
+    void save({ roster: { [id]: value } });
+  };
+  const toggleTraining = (id: string) => {
+    void save({ training: { [id]: !state.training[id] } });
+  };
+  const setSignOff = (id: string, done: boolean) => {
+    void save({ checklist: { [id]: done } });
+  };
+  const reset = () => {
+    void save({
+      roster: Object.fromEntries(Object.keys(state.roster).map((k) => [k, ""])),
+      training: Object.fromEntries(Object.keys(state.training).map((k) => [k, false])),
+      checklist: Object.fromEntries(Object.keys(state.checklist).map((k) => [k, false])),
     });
-  const reset = () => write(EMPTY);
+  };
 
   const card = {
     background: "var(--surface-1)",
@@ -537,8 +573,8 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
         </h2>
         <p className="mt-1 text-[11px]" style={{ color: "var(--text-mid)" }}>
           {ar
-            ? "أسماء تُسجّل أثناء التسليم. محفوظة في هذا المتصفح فقط ولا تُرسل إلى الخادم."
-            : "Names recorded during handover. Stored in this browser only; nothing is sent to the server."}
+            ? "أسماء تُسجّل أثناء التسليم. محفوظة على الخادم عبر ASTROLABE وكل تغيير يُدقّق."
+            : "Names recorded during handover. Stored server-side through ASTROLABE, and every change is audited."}
         </p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {OWNERSHIP_ROLES.map((role) => (
@@ -556,6 +592,8 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
               <input
                 value={state.roster[role.id] ?? ""}
                 onChange={(e) => setRoster(role.id, e.target.value)}
+                onBlur={(e) => commitRoster(role.id, e.target.value)}
+                disabled={stateLoading || saving}
                 placeholder={ar ? "الاسم والدور" : "Name and role"}
                 className="ast-focus mt-1.5 h-8 w-full rounded-md px-2 text-[11px]"
                 style={{
@@ -636,6 +674,7 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
                 type="checkbox"
                 checked={Boolean(state.training[t.id])}
                 onChange={() => toggleTraining(t.id)}
+                disabled={stateLoading || saving}
                 aria-label={`${ar ? t.titleAr : t.title} ${ar ? "مكتمل" : "complete"}`}
                 className="h-3.5 w-3.5 accent-[var(--brand-500)]"
               />
@@ -717,21 +756,16 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
             </span>
           </h2>
           <div className="flex items-center gap-2">
-            <input
-              value={signer}
-              onChange={(e) => setSigner(e.target.value)}
-              placeholder={ar ? "الاسم الموقّع" : "Signed off by"}
-              className="ast-focus h-8 w-[150px] rounded-full px-3 text-[11px]"
-              style={{
-                background: "var(--surface-2)",
-                border: "1px solid var(--border)",
-                color: "var(--text-hi)",
-              }}
-            />
+            {saving && (
+              <span className="text-[10px]" style={{ color: "var(--text-lo)" }}>
+                {ar ? "جارٍ الحفظ…" : "Saving…"}
+              </span>
+            )}
             <button
               type="button"
               onClick={reset}
-              className="ast-focus h-8 rounded-full px-3 text-[11px] font-medium"
+              disabled={stateLoading || saving}
+              className="ast-focus h-8 rounded-full px-3 text-[11px] font-medium disabled:opacity-50"
               style={{ border: "1px solid var(--border)", color: "var(--text-lo)" }}
             >
               {ar ? "مسح" : "Reset"}
@@ -740,9 +774,14 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
         </div>
         <p className="mt-1 text-[11px]" style={{ color: "var(--text-mid)" }}>
           {ar
-            ? "يفترض أن يكون مدير معتمد قادراً على إنجاز كل بند دون مطوّر. التوقيع محلي في هذا المتصفح."
-            : "An authorised administrator should be able to complete each item without a developer. Sign-off is local to this browser."}
+            ? "يفترض أن يكون مدير معتمد قادراً على إنجاز كل بند دون مطوّر. التوقيع يُسجَّل على الخادم باسم جلستك ووقت الخادم."
+            : "An authorised administrator should be able to complete each item without a developer. Sign-off is recorded on the server under your session, stamped by the server clock."}
         </p>
+        {stateError && (
+          <p className="mt-1 text-[11px]" role="alert" style={{ color: "var(--status-friction)" }}>
+            {stateError}
+          </p>
+        )}
         <ol className="mt-2 space-y-1.5">
           {CHECKLIST.map((item, i) => {
             const sign = state.checklist[item.id];
@@ -795,6 +834,7 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
                     type="checkbox"
                     checked={done}
                     onChange={(e) => setSignOff(item.id, e.target.checked)}
+                    disabled={stateLoading || saving}
                     className="h-3 w-3 accent-[var(--status-steady)]"
                   />
                   {ar ? "تم" : "Done"}
@@ -808,8 +848,14 @@ export function HandoverCentre({ onNavigate }: { onNavigate: (section: OpsSectio
       <div className="flex items-start gap-2 text-[10px]" style={{ color: "var(--text-lo)" }}>
         <Database className="mt-0.5 h-3 w-3 shrink-0" strokeWidth={1.75} />
         {ar
-          ? "التوقيعات والأسماء محفوظة في localStorage لهذا المتصفح. لا تُرسل إلى الخادم ولا تُحتسب في التدقيق."
-          : "Sign-offs and names live in this browser's localStorage. They are not sent to the server and are not part of the audit chain."}
+          ? "التوقيعات والأسماء محفوظة على الخادم عبر /api/v1/admin/handover، وكل تغيير يُضاف إلى سلسلة التدقيق."
+          : "Sign-offs and names are stored server-side through /api/v1/admin/handover, and every change is appended to the audit chain."}
+        {state.updatedAt && (
+          <span className="tabular">
+            · {ar ? "آخر تحديث" : "last write"} {new Date(state.updatedAt).toLocaleString()}
+            {state.updatedBy ? ` (${state.updatedBy})` : ""}
+          </span>
+        )}
       </div>
     </div>
   );

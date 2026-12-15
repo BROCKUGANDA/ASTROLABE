@@ -129,6 +129,54 @@ describe("a simulated action says so", () => {
   });
 });
 
+describe("the operations console reports only what it can observe", () => {
+  test("the health card probes the real endpoints instead of declaring 200s", () => {
+    // It used to print hard-coded 200s and a "Redis ✓" for a dependency this
+    // deployment does not have. The dependency row itself is gone: only the
+    // comment above the fix still names it.
+    expect(admin).not.toContain('{ key: "redis"');
+    expect(admin).not.toContain("DB ✓ · Redis ✓");
+    expect(admin).toContain('fetch(path, { cache: "no-store" })');
+    expect(admin).toContain("/api/readyz");
+    expect(admin).toContain("/api/healthz");
+  });
+
+  test("the audit drill runs on the live chain, not a fixed sample", () => {
+    // The sample array is gone; the chain is loaded from the governance route.
+    expect(admin).not.toContain("const AUDIT_EVENTS");
+    expect(admin).toContain("/api/v1/admin/governance");
+    expect(admin).toContain("applyTamper(recorded, type)");
+  });
+
+  test("the feature switches are read-only and reflect server configuration", () => {
+    // They used to flip local state and toast as if the platform changed.
+    expect(admin).not.toContain("onToggle={() => toggle(f)}");
+    expect(admin).toContain("read-only, from the server's environment");
+  });
+
+  test("the handover record is server state, not this browser's localStorage", () => {
+    const handover = read("src/components/astrolabe/handover-centre.tsx");
+    // The comment explains what it used to be; the code must not call it.
+    expect(handover).not.toContain("window.localStorage");
+    expect(handover).not.toContain("useSyncExternalStore");
+    expect(handover).toContain("/api/v1/admin/handover");
+  });
+
+  test("a map-fix proposal reaches the server queue", () => {
+    const modal = read("src/components/astrolabe/journey-map-fix-modal.tsx");
+    // It used to resolve a timeout and claim the owner had it.
+    expect(modal).not.toContain("await new Promise((r) => setTimeout(r, 320))");
+    expect(modal).toContain('fetch("/api/v1/map-fix"');
+  });
+
+  test("the profile shows only fields the platform holds, and corrects through the API", () => {
+    // It used to synthesise an email, invent a phone number and toast on Edit.
+    expect(profile).not.toContain("astrolabe.internal`");
+    expect(profile).not.toContain("+971 50 123 4567");
+    expect(profile).toContain("/api/v1/me/correction");
+  });
+});
+
 describe("the privacy page does not promise a reply it cannot deliver", () => {
   test("no 48-hour promise", () => {
     expect(privacy).not.toContain("within 48 hours");

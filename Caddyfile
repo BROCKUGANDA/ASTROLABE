@@ -13,7 +13,10 @@
 	}
 
 	handle {
-		reverse_proxy localhost:3000 {
+		# 3100, the port the deployed container binds (scripts/deploy-vps.sh);
+		# 3000 is the dev server's port and collides with other workloads on
+		# a shared host.
+		reverse_proxy localhost:3100 {
 			header_up Host {host}
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Forwarded-Proto {scheme}

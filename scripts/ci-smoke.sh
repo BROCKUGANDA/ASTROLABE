@@ -27,11 +27,18 @@ set -uo pipefail
 
 BASE="${1:-}"
 STARTED=0
-LOG=/tmp/astrolabe-smoke-start.log
+# Scratch files live in a repo-local dir, not /tmp: on Windows the native
+# curl treats /tmp and /dev/null as literal broken paths (exit 23 on write)
+# while the shell handles them fine. A local dir works on every host.
+WORK="$(pwd)/.smoke-tmp-$$"
+mkdir -p "$WORK"
+LOG="$WORK/smoke-start.log"
 SMOKE_PORT="${SMOKE_PORT:-3199}"
 
 if [ -z "$BASE" ]; then
-  BASE="http://localhost:${SMOKE_PORT}"
+  # 127.0.0.1, not localhost: the server binds IPv4 (HOSTNAME below), and a
+  # resolver that prefers ::1 retries a dead IPv6 endpoint on some hosts.
+  BASE="http://127.0.0.1:${SMOKE_PORT}"
   if [ ! -f .next/standalone/server.js ]; then
     echo "SMOKE FAIL: .next/standalone/server.js is missing — run 'bun run build' first"
     exit 1
@@ -45,22 +52,29 @@ if [ -z "$BASE" ]; then
   fi
   # NODE_ENV=production is what the container runs with: the bot gate and the
   # production CSP are part of what has to be exercised.
-  HOSTNAME=127.0.0.1 PORT="$SMOKE_PORT" NODE_ENV=production \
+  # ASTROLABE_DEMO_MODE=on is pinned because this suite signs in as a synthetic
+  # employee — the same configuration the public demo deployment runs. CI
+  # previously passed only because the runner's ambient .env set it; pinning
+  # it here makes the result identical on any host. (Demo-off refusal is
+  # pinned separately in tests/security/public-entry.test.ts.)
+  HOSTNAME=127.0.0.1 PORT="$SMOKE_PORT" NODE_ENV=production ASTROLABE_DEMO_MODE=on \
     bun .next/standalone/server.js > "$LOG" 2>&1 &
   START_PID=$!
   STARTED=1
-  trap 'kill "$START_PID" 2>/dev/null || true; pkill -f "standalone/server.js" 2>/dev/null || true' EXIT
+  trap 'kill "$START_PID" 2>/dev/null || true; pkill -f "standalone/server.js" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+else
+  trap 'rm -rf "$WORK"' EXIT
 fi
 
 fail() { echo "SMOKE FAIL: $*"; [ "$STARTED" -eq 1 ] && tail -40 "$LOG"; exit 1; }
 
 echo "Target: $BASE"
-curl -fsS --retry 40 --retry-delay 2 --retry-connrefused -o /dev/null "$BASE/api/healthz" \
+curl -fsS --retry 40 --retry-delay 2 --retry-connrefused -o "$WORK/null-body" "$BASE/api/healthz" \
   || fail "server never answered /api/healthz"
 
 # 1. Liveness
-curl -fsS "$BASE/api/healthz" -o /tmp/healthz.json || fail "healthz not 200"
-echo "healthz: $(cat /tmp/healthz.json)"
+curl -fsS "$BASE/api/healthz" -o "$WORK/healthz.json" || fail "healthz not 200"
+echo "healthz: $(cat "$WORK/healthz.json")"
 
 # 2. Readiness must be fully ok: a wrong DATABASE_URL used to pass unnoticed here.
 READY=$(curl -fsS "$BASE/api/readyz") || fail "readyz not 200"
@@ -79,7 +93,7 @@ echo "$PAGE" | grep -q 'id="S:0"' && fail "server emitted an unresolved streamin
 echo "server render: shell present, no stranded boundary."
 
 # 4. Authorization is enforced on the artifact.
-ANON=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/journey/me")
+ANON=$(curl -s -o "$WORK/null-body" -w '%{http_code}' "$BASE/api/v1/journey/me")
 [ "$ANON" = "401" ] || fail "expected 401 without a session, got $ANON"
 
 # 5. Sign-in must work in production. A 500 here previously meant the session layer
@@ -89,7 +103,7 @@ ANON=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/journey/me")
 # run JavaScript has no business authenticating, so it is refused by User-Agent
 # signature. Assert that first — a future edit that drops the check should fail
 # here rather than silently — then run the functional checks as a browser would.
-BOTUA=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+BOTUA=$(curl -s -o "$WORK/null-body" -w '%{http_code}' -X POST \
   -H 'content-type: application/json' \
   -d '{"employeeId":"E-1042"}' "$BASE/api/v1/auth/sign-in")
 if [ "$BOTUA" = "403" ]; then
@@ -101,8 +115,8 @@ else
 fi
 
 BROWSER_UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
-CJ=$(mktemp)
-SIGNIN=$(curl -s -A "$BROWSER_UA" -c "$CJ" -o /tmp/signin.json -w '%{http_code}' \
+CJ="$WORK/cookies.txt"
+SIGNIN=$(curl -s -A "$BROWSER_UA" -c "$CJ" -o "$WORK/signin.json" -w '%{http_code}' \
   -X POST -H 'content-type: application/json' \
   -d '{"employeeId":"E-1042"}' "$BASE/api/v1/auth/sign-in")
 [ "$SIGNIN" = "200" ] || fail "sign-in returned $SIGNIN"
@@ -124,12 +138,12 @@ fi
 #     standalone server reports nextUrl.host as its bind address, which once
 #     made every genuine same-origin POST refuse as "cross-origin" while this
 #     script stayed green, because these checks posted without Origin.
-ORIGIN_OK=$(curl -s -o /dev/null -w '%{http_code}' -A "$BROWSER_UA" -X POST \
+ORIGIN_OK=$(curl -s -o "$WORK/null-body" -w '%{http_code}' -A "$BROWSER_UA" -X POST \
   -H 'content-type: application/json' \
   -H "Origin: $BASE" \
   -d '{"employeeId":"E-1042"}' "$BASE/api/v1/auth/sign-in")
 [ "$ORIGIN_OK" = "200" ] || fail "sign-in with a same-origin Origin header returned $ORIGIN_OK (the gate must judge against the Host header)"
-XORIGIN=$(curl -s -o /dev/null -w '%{http_code}' -A "$BROWSER_UA" -X POST \
+XORIGIN=$(curl -s -o "$WORK/null-body" -w '%{http_code}' -A "$BROWSER_UA" -X POST \
   -H 'content-type: application/json' \
   -H 'Origin: https://evil.example' \
   -d '{"employeeId":"E-1042"}' "$BASE/api/v1/auth/sign-in")
@@ -143,11 +157,11 @@ echo "$ME" | grep -qE '"band":"(steady|watch|friction|blocked)"' || fail "no ban
 echo "session: journey/me served a band for E-1042."
 
 # 7. Privacy boundaries hold in the built server, not just in tests.
-FORBID=$(curl -s -o /dev/null -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/manager/cohort")
+FORBID=$(curl -s -o "$WORK/null-body" -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/manager/cohort")
 [ "$FORBID" = "403" ] || fail "employee read the manager cohort (got $FORBID, wanted 403)"
-SNOOP=$(curl -s -o /dev/null -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/me/data?employeeId=E-1047")
+SNOOP=$(curl -s -o "$WORK/null-body" -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/me/data?employeeId=E-1047")
 [ "$SNOOP" = "403" ] || fail "employee read another employee's subject-access file (got $SNOOP)"
-QUEUE=$(curl -s -o /dev/null -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/hrbp/queue")
+QUEUE=$(curl -s -o "$WORK/null-body" -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/hrbp/queue")
 [ "$QUEUE" = "403" ] || fail "employee read the HRBP queue (got $QUEUE)"
 echo "authority: manager cohort, cross-employee SAR and HRBP queue all refused."
 

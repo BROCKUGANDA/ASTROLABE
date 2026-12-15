@@ -43,6 +43,7 @@ import { employees, serviceRequests } from "@/lib/data/pack";
 import type { Classification } from "@/lib/integrations/contracts";
 import { FIELD_OWNERSHIP } from "@/lib/integrations/contracts";
 import { mapToCanonical, readPath, type ConnectorMapping } from "@/lib/integrations/mapping";
+import { hasSecret } from "@/lib/integrations/secrets";
 
 export type ConnectorKind =
   | "hris"
@@ -589,7 +590,7 @@ export function listConnectors(): ConnectorStatus[] {
     const secretConfigured =
       manifest?.auth.secretEnv === null || manifest?.auth.secretEnv === undefined
         ? true
-        : Boolean(process.env[manifest.auth.secretEnv]);
+        : hasSecret(manifest.auth.secretEnv);
     const state = manifest?.state ?? "active";
     const freshnessSeconds = h.lastSyncAt
       ? Math.max(0, Math.round((Date.now() - Date.parse(h.lastSyncAt)) / 1000))
@@ -680,7 +681,7 @@ export async function runConnectorSync(
     };
   }
   const secretEnv = manifest?.auth.secretEnv ?? connector.secretEnv;
-  if (secretEnv && !process.env[secretEnv]) {
+  if (secretEnv && !hasSecret(secretEnv)) {
     return {
       connectorId: id,
       dryRun: Boolean(opts.dryRun),

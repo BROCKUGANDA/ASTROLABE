@@ -12,6 +12,7 @@
  * for the synthetic prototype.
  */
 import { NOW, employees } from "@/lib/data/pack";
+import { persistRecord } from "@/lib/persistence/durable";
 import {
   QUIET_HOURS,
   decideDelivery,
@@ -261,7 +262,27 @@ export function updatePreferences(
     digest: patch.digest ?? current.digest,
   };
   preferences.set(employeeId, next);
+  // Preferences are an employee's own settings, not session state: they are
+  // written through the durable seam so a restart does not silently reset
+  // quiet hours, opt-outs or the digest choice.
+  persistRecord("notification_prefs", employeeId, next);
   return next;
+}
+
+/** Boot restore: replace the in-memory preferences with the durable rows. */
+export function restorePreferences(
+  rows: { employeeId: string; prefs: NotificationPreferences }[],
+): number {
+  preferences.clear();
+  for (const row of rows) {
+    if (typeof row.employeeId !== "string" || !row.prefs) continue;
+    preferences.set(row.employeeId, {
+      categories: { ...row.prefs.categories },
+      quietHours: row.prefs.quietHours,
+      digest: row.prefs.digest,
+    });
+  }
+  return preferences.size;
 }
 
 /** Delivery attempts for one employee (or all), newest first. */

@@ -361,19 +361,31 @@ export function NotificationsBell() {
     if (unread.length === 0) return;
     setPendingAction("mark-all");
     try {
-      await Promise.all(
+      // A fetch resolves even on an HTTP error, so count the responses that
+      // actually succeeded instead of assuming all of them did.
+      const results = await Promise.all(
         unread.map((n) =>
           fetch("/api/v1/notifications/action", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ id: n.id, action: "read" }),
-          }),
+          }).then(
+            (r) => r.ok,
+            () => false,
+          ),
         ),
       );
+      const marked = results.filter(Boolean).length;
       await fetchNotifications();
-      toast.success(isAr ? `تمّ تعليم ${unread.length} كمقروء` : `Marked ${unread.length} as read`);
-    } catch {
-      toast.error(isAr ? "تعذّر التحديث" : "Couldn't mark all read");
+      if (marked === unread.length) {
+        toast.success(isAr ? `تمّ تعليم ${marked} كمقروء` : `Marked ${marked} as read`);
+      } else {
+        toast.error(
+          isAr
+            ? `عُلم ${marked} من ${unread.length} كمقروء`
+            : `Marked ${marked} of ${unread.length} as read`,
+        );
+      }
     } finally {
       setPendingAction(null);
     }

@@ -99,9 +99,9 @@ describe("claiming a case from the HRBP queue", () => {
     if (body.data?.notification.status === "delivered") {
       const notificationId = body.data.notification.id;
       expect(notificationId).not.toBeNull();
-      expect(
-        getNotifications("E-1042").some((n) => n.id === (notificationId as string)),
-      ).toBe(true);
+      expect(getNotifications("E-1042").some((n) => n.id === (notificationId as string))).toBe(
+        true,
+      );
     }
   });
 

@@ -34,12 +34,12 @@ export interface AppConfig {
   /**
    * Whether the synthetic demo environment is reachable.
    *
-   * ASTROLABE ships as a demonstration built entirely on fictional people, so
-   * the demo is on by default — a public visitor is told what they are looking
-   * at rather than being shown an empty sign-in. A deployment that carries
-   * real data sets ASTROLABE_DEMO_MODE=off, and the demo entry points refuse
-   * themselves: the sign-in screen hides the personas, the API refuses to
-   * mint a synthetic session, and the console's role picker disappears.
+   * Outside production the demo is on by default so a fresh clone demos with
+   * no configuration. In production it is OFF unless a deployment turns it
+   * on explicitly: a host that carries real data must not offer synthetic
+   * sign-in by accident. Setting ASTROLABE_DEMO_MODE=off hides the personas,
+   * makes the API refuse to mint a synthetic session, and removes the
+   * console's role picker; "on" restores them.
    *
    * Read live rather than cached at boot, so a deployment (and a test) can
    * flip it without a restart.
@@ -64,7 +64,12 @@ export interface AppConfig {
  * See `AppConfig.demoMode`.
  */
 export function demoModeEnabled(): boolean {
-  return (process.env.ASTROLABE_DEMO_MODE ?? "on").toLowerCase() !== "off";
+  const explicit = process.env.ASTROLABE_DEMO_MODE;
+  if (explicit !== undefined && explicit !== "") return explicit.toLowerCase() !== "off";
+  // Unset: on for a local/dev clone, off on a production host. This matches
+  // .env.example and the handover manual, which both said "off in production"
+  // while the code defaulted it on everywhere.
+  return process.env.NODE_ENV !== "production";
 }
 
 /**

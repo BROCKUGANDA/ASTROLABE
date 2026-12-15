@@ -16,10 +16,7 @@ import { describe, expect, test } from "bun:test";
 import { NextRequest } from "next/server";
 import { newSession, signSession, type Session } from "../../src/lib/privacy/access";
 import { serviceRequests } from "../../src/lib/data/pack";
-import {
-  clearNotificationsForTesting,
-  getNotifications,
-} from "../../src/lib/notifications/store";
+import { clearNotificationsForTesting, getNotifications } from "../../src/lib/notifications/store";
 
 const route = await import("../../src/app/api/v1/requests/[id]/transition/route");
 
@@ -29,11 +26,7 @@ async function cookieFor(session: Session): Promise<string> {
   return `astrolabe_session=${await signSession(session)}`;
 }
 
-function transition(
-  id: string,
-  body: Record<string, unknown>,
-  cookie?: string,
-): NextRequest {
+function transition(id: string, body: Record<string, unknown>, cookie?: string): NextRequest {
   const headers = new Headers({ "content-type": "application/json" });
   if (cookie) headers.set("cookie", cookie);
   return new NextRequest(`${BASE}/api/v1/requests/${id}/transition`, {
@@ -92,10 +85,9 @@ describe("telling the employee about their request", () => {
     clearNotificationsForTesting();
     const request = liveRequest();
     const cookie = await cookieFor(owner());
-    const res = await route.POST(
-      transition(request.id, { to: "resolved" }, cookie),
-      { params: Promise.resolve({ id: request.id }) },
-    );
+    const res = await route.POST(transition(request.id, { to: "resolved" }, cookie), {
+      params: Promise.resolve({ id: request.id }),
+    });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       data?: { notification?: { status: string; id: string | null } | null };
@@ -111,10 +103,9 @@ describe("telling the employee about their request", () => {
     clearNotificationsForTesting();
     const request = liveRequest();
     const cookie = await cookieFor(owner());
-    const res = await route.POST(
-      transition(request.id, { to: "acknowledged" }, cookie),
-      { params: Promise.resolve({ id: request.id }) },
-    );
+    const res = await route.POST(transition(request.id, { to: "acknowledged" }, cookie), {
+      params: Promise.resolve({ id: request.id }),
+    });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       data?: { notification?: { status: string } | null };

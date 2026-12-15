@@ -46,6 +46,11 @@ import {
   mobilityCaseById,
 } from "../../src/lib/mobility/cases";
 import {
+  applyHandoverPatch,
+  clearHandoverForTesting,
+  handoverRecord,
+} from "../../src/lib/ops/handover";
+import {
   packStepsOriginal,
   steps as liveSteps,
   serviceRequests,
@@ -70,6 +75,7 @@ beforeEach(() => {
   clearEscalations();
   clearExecutionForTesting();
   clearMobilityCasesForTesting();
+  clearHandoverForTesting();
 });
 
 afterEach(() => {
@@ -311,6 +317,26 @@ describe("durable write-through + boot rehydrate (simulated restart)", () => {
     const seedAfter = serviceRequests.find((r) => r.id === seedBefore.id);
     if (seedAfter) seedAfter.status = originalSeedStatus;
     expect(serviceRequests[originalSeedIndex]?.id).toBe(seedBefore.id);
+  });
+
+  test("the handover record survives a simulated restart, with a server-stamped sign-off", async () => {
+    applyHandoverPatch(
+      { roster: { process: "Amina Yusuf (Process Owner)" }, checklist: { "add-owner": true } },
+      "ADMIN-HANDOVER-1",
+    );
+    expect(handoverRecord().checklist["add-owner"]?.done).toBe(true);
+    expect(handoverRecord().checklist["add-owner"]?.by).toBe("ADMIN-HANDOVER-1");
+    // The server assigns the timestamp, so a signed-off item always has one.
+    expect(typeof handoverRecord().checklist["add-owner"]?.at).toBe("string");
+    await flushDurable();
+
+    clearHandoverForTesting();
+    expect(handoverRecord().checklist["add-owner"]).toBeUndefined();
+
+    const report = await rehydrateDurable();
+    expect(report.handoverRecord).toBe(true);
+    expect(handoverRecord().roster.process).toBe("Amina Yusuf (Process Owner)");
+    expect(handoverRecord().checklist["add-owner"]?.done).toBe(true);
   });
 
   test("a fresh backend rehydrates to empty stores without throwing", async () => {
