@@ -11,7 +11,7 @@ export interface ApiEnvelope<T> {
   meta: {
     requestId: string;
     traceId: string;
-    servedFrom: "live" | "cache" | "deterministic";
+    servedFrom: "live" | "cache" | "deterministic" | "idempotent_replay";
     degraded: string[];
     mapVersion: string;
     corpusVersion: string;

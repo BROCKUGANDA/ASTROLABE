@@ -37,6 +37,7 @@ describe("employee-facing route authority", () => {
     const scenarios = await import("../../src/app/api/v1/scenarios/route");
     const policySearch = await import("../../src/app/api/v1/policies/search/route");
     const policyDoc = await import("../../src/app/api/v1/policies/[slug]/route");
+    const requests = await import("../../src/app/api/v1/requests/route");
 
     expect(
       (await ask.POST(post("/api/v1/ask", { question: "Where is my kit?", employeeId: "E-1042" })))
@@ -47,6 +48,7 @@ describe("employee-facing route authority", () => {
       401,
     );
     expect((await search.GET(get("/api/v1/search?q=visa&employeeId=E-1042"))).status).toBe(401);
+    expect((await requests.GET(get("/api/v1/requests?employeeId=E-1042"))).status).toBe(401);
     expect((await scenarios.GET(get("/api/v1/scenarios"))).status).toBe(401);
     expect((await policySearch.GET(get("/api/v1/policies/search?q=visa"))).status).toBe(401);
     expect(
@@ -105,6 +107,23 @@ describe("employee-facing route authority", () => {
     expect(
       (await notifications.GET(get("/api/v1/notifications?employeeId=E-1043", cookie))).status,
     ).toBe(403);
+  });
+
+  test("the request list is forced to the session subject for employees", async () => {
+    const requests = await import("../../src/app/api/v1/requests/route");
+    const cookie = await cookieFor(employeeSession());
+
+    // Asking for someone else's tickets narrows to your own, never widens.
+    const res = await requests.GET(get("/api/v1/requests?employeeId=E-1043", cookie));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: { items: { employeeId: string }[] } };
+    expect(body.data.items.length).toBeGreaterThan(0);
+    expect(body.data.items.every((r) => r.employeeId === "E-1042")).toBe(true);
+
+    // An employee without an explicit filter still sees only their own.
+    const own = await requests.GET(get("/api/v1/requests", cookie));
+    const ownBody = (await own.json()) as { data: { items: { employeeId: string }[] } };
+    expect(ownBody.data.items.every((r) => r.employeeId === "E-1042")).toBe(true);
   });
 
   test("the employee list is filtered to the session's scope", async () => {

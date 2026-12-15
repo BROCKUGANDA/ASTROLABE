@@ -26,7 +26,11 @@ import { success, error } from "@/lib/api/envelope";
 import { serviceRequests, type ServiceRequest, type ReturnQuestion } from "@/lib/data/pack";
 import { canTransition } from "@/lib/actions/actions";
 import { persistRequest } from "@/lib/requests/ledger";
-import { recordRequestEvent, type RequestLifecycleKind } from "@/lib/requests/lifecycle";
+import {
+  findTransitionByIdempotencyKey,
+  recordRequestEvent,
+  type RequestLifecycleKind,
+} from "@/lib/requests/lifecycle";
 import { guard } from "@/lib/privacy/guard";
 import { isAllowed } from "@/lib/privacy/access";
 import { appendAudit } from "@/lib/privacy/audit";
@@ -108,6 +112,32 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     });
   }
 
+  // Idempotency comes FIRST, before the state machine: a retried transition
+  // finds the request already moved and, without this check, would be
+  // rejected as an illegal jump from the new state. Same key + same target
+  // replays the first attempt's outcome; same key + a different target is a
+  // caller bug and must not be silently executed.
+  const prior = findTransitionByIdempotencyKey(id, idempotencyKey);
+  if (prior) {
+    if (prior.kind === (to as RequestLifecycleKind)) {
+      return success(
+        {
+          ...request,
+          servedFrom: "idempotent_replay",
+          transition: { from: prior.fromStatus, to },
+          notification: null,
+        },
+        { servedFrom: "idempotent_replay", asOf: new Date().toISOString() },
+      );
+    }
+    return error(
+      "E_CONFLICT",
+      "This idempotency key was already used for a different transition",
+      409,
+      { hint: `Key already moved the request to '${prior.kind}'. Use a new key.` },
+    );
+  }
+
   const from = request.status;
   if (!canTransition(from, to)) {
     // Rejections are part of the audit trail: a refused jump is exactly the
@@ -186,6 +216,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       fromStatus: from,
       actorId: auth.session.sub,
       actorLabel: auth.session.name ?? auth.session.sub,
+      idempotencyKey,
       note:
         to === "returned" && request.returnQuestion ? request.returnQuestion.question : undefined,
     });

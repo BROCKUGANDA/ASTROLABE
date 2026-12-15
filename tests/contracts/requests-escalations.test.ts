@@ -302,6 +302,32 @@ describe("requests transition — reopened, rejections, server-side counts", () 
     expect(row?.reassignCount, "two reassigned transitions → reassignCount == 2 stored").toBe(2);
     expect(row?.returnCount, "a returned transition increments returnCount").toBe(1);
   });
+
+  test("a retried transition with the same key replays instead of 409", async () => {
+    const created = await postCreate(cookies["E-1043"], "E-1043", itKitPayload());
+    const id = created.body.data.id as string;
+    const key = `retry-${id}`;
+
+    const first = await postTransition(cookies["E-1043"], id, "acknowledged", {
+      idempotencyKey: key,
+    });
+    expect(first.status).toBe(200);
+
+    // The naive retry used to run the state machine again from the NEW
+    // status and fail as an illegal jump. It must replay the first outcome.
+    const replay = await postTransition(cookies["E-1043"], id, "acknowledged", {
+      idempotencyKey: key,
+    });
+    expect(replay.status).toBe(200);
+    expect(replay.body.data.servedFrom).toBe("idempotent_replay");
+
+    // The same key aimed at a different target is a caller bug, not a retry.
+    const conflict = await postTransition(cookies["E-1043"], id, "in_progress", {
+      idempotencyKey: key,
+    });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error.code).toBe("E_CONFLICT");
+  });
 });
 
 describe("escalations POST — packet persistence, dedup, ack clock, re-route", () => {

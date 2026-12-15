@@ -8,7 +8,9 @@
  * src/lib/auth/scim.ts.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { authorizeScim, createGroup, groupResource, listGroups } from "@/lib/auth/scim";
+import { authorizeScim, createGroup, groupResource, listGroups, scimAudit } from "@/lib/auth/scim";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
+import { RATE_LIMITS } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -23,6 +25,8 @@ function scimError(status: number, detail: string) {
 }
 
 export async function GET(req: NextRequest) {
+  const gate = enforceRateLimit(req, "general", RATE_LIMITS.general, "scim");
+  if (!gate.ok) return gate.response ?? scimError(429, "Too many requests");
   if (!authorizeScim(req.headers.get("authorization"))) return scimError(401, "Unauthorized");
   return NextResponse.json(
     {
@@ -35,6 +39,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const gate = enforceRateLimit(req, "general", RATE_LIMITS.general, "scim");
+  if (!gate.ok) return gate.response ?? scimError(429, "Too many requests");
   if (!authorizeScim(req.headers.get("authorization"))) return scimError(401, "Unauthorized");
   let body: {
     displayName?: string;
@@ -53,6 +59,7 @@ export async function POST(req: NextRequest) {
       members: (body.members ?? []).map((m) => m.value).filter((v): v is string => Boolean(v)),
       roles: body.roles,
     });
+    scimAudit("group.create", group.id);
     return NextResponse.json(groupResource(group), {
       status: 201,
       headers: { "content-type": SCIM_JSON },

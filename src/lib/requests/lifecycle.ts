@@ -62,6 +62,8 @@ export interface RequestLifecycleEvent {
   actorLabel: string;
   /** "pack" = authored synthetic history; "runtime" = a live transition. */
   source: "pack" | "runtime";
+  /** The caller's idempotency key for this transition, when it sent one. */
+  idempotencyKey?: string;
   note?: string;
 }
 
@@ -291,6 +293,7 @@ export interface RecordRequestEventInput {
   occurredAt?: string;
   actorId: string;
   actorLabel?: string;
+  idempotencyKey?: string;
   note?: string;
 }
 
@@ -310,6 +313,7 @@ export function recordRequestEvent(input: RecordRequestEventInput): RequestLifec
     actorId: input.actorId,
     actorLabel: input.actorLabel ?? input.actorId,
     source: "runtime",
+    ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     note: input.note,
   };
   events.push(event);
@@ -328,6 +332,21 @@ export function allRequestEvents(): RequestLifecycleEvent[] {
 /** The history of one request, oldest first. */
 export function requestTimeline(requestId: string): RequestLifecycleEvent[] {
   return allRequestEvents().filter((e) => e.requestId === requestId);
+}
+
+/**
+ * The lifecycle event a given idempotency key already produced for this
+ * request, if any. A retried transition must find its first attempt here
+ * instead of running the state machine a second time.
+ */
+export function findTransitionByIdempotencyKey(
+  requestId: string,
+  idempotencyKey: string,
+): RequestLifecycleEvent | null {
+  ensureSeeded();
+  return (
+    events.find((e) => e.requestId === requestId && e.idempotencyKey === idempotencyKey) ?? null
+  );
 }
 
 /** Boot restore from the durable journal. */

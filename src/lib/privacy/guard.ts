@@ -13,6 +13,7 @@ import {
   isAllowed,
   isPulsePurpose,
   judgeKeyExpected,
+  secretEquals,
   verifySession,
   type Resource,
   type Session,
@@ -43,8 +44,8 @@ export async function readSession(req?: NextRequest): Promise<Session | null> {
 function judgeKeyPresent(req?: NextRequest): boolean {
   const expected = judgeKeyExpected();
   if (!expected) return false;
-  const supplied = req?.headers.get("x-judge-key");
-  return Boolean(supplied) && supplied === expected;
+  // Constant-time: a plain === leaks the first differing byte's position.
+  return secretEquals(req?.headers.get("x-judge-key"), expected);
 }
 
 export async function guard(req: NextRequest | undefined, resource: Resource): Promise<Guard> {

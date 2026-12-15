@@ -50,6 +50,45 @@ function stringClaim(claims: Record<string, unknown>, ...keys: string[]): string
   return null;
 }
 
+/**
+ * Decode the payload of a compact JWT (the middle segment), if the signing
+ * input is one. Returns null for SAML XML or anything unreadable.
+ */
+function jwtPayload(signingInput: string): Record<string, unknown> | null {
+  const segments = signingInput.split(".");
+  // Two segments (header.payload) or three (…signature) both carry the
+  // payload in the middle; the signature is verified separately.
+  if (segments.length < 2) return null;
+  try {
+    const padded = segments[1].replace(/-/g, "+").replace(/_/g, "/");
+    const parsed: unknown = JSON.parse(Buffer.from(padded, "base64").toString("utf8"));
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One claim as a comparable string, folding the common aliases. */
+function claimValue(claims: Record<string, unknown>, key: string): string {
+  const v = claims[key];
+  if (key === "sub") {
+    const raw = v ?? claims.nameId ?? claims.nameID ?? claims.NameID;
+    return typeof raw === "string" ? raw : "";
+  }
+  if (key === "iss") {
+    const raw = v ?? claims.issuer;
+    return typeof raw === "string" ? raw : "";
+  }
+  if (key === "jti") {
+    const raw = v ?? claims.id ?? claims.assertionId ?? claims.AssertionID;
+    return typeof raw === "string" ? raw : "";
+  }
+  if (Array.isArray(v)) return v.map(String).join(",");
+  return v === undefined || v === null ? "" : String(v);
+}
+
 function stringArrayClaim(claims: Record<string, unknown>, key: string): string[] {
   const v = claims[key];
   if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
@@ -94,6 +133,36 @@ export async function POST(req: NextRequest) {
     return error("E_UNAUTHORIZED", "Assertion signature verification failed.", 401);
   }
 
+  // 1b. The claims must BE the claims that were signed. Verifying the
+  // signature over `signingInput` proves nothing if `claims` is a separate
+  // object the caller controls: a valid assertion for one subject could be
+  // paired with claims for another. For a JWT we decode the signed payload
+  // and require every security-relevant claim to match. SAML XML is parsed
+  // by the deployment's ACS proxy, so that binding is the proxy's contract
+  // (see the route header).
+  const signed = jwtPayload(signingInput);
+  if (signed) {
+    const boundKeys = ["iss", "sub", "aud", "exp", "jti", config.roleClaim, "nonce"];
+    for (const key of boundKeys) {
+      const signedValue = claimValue(signed, key);
+      const suppliedValue = claimValue(claims, key);
+      if (key === "iss" || key === "sub" || key === "aud" || key === "exp") {
+        if (signedValue === "") {
+          return error("E_UNAUTHORIZED", `Assertion is missing signed '${key}'.`, 401);
+        }
+      }
+      if (signedValue !== suppliedValue) {
+        logger.warn("sso rejected: claims do not match the signed assertion", {
+          provider: config.provider,
+          claim: key,
+        });
+        return error("E_UNAUTHORIZED", `Claim '${key}' does not match the signed assertion.`, 401);
+      }
+    }
+  } else if (!signingInput.trimStart().startsWith("<")) {
+    return error("E_UNAUTHORIZED", "Unrecognised assertion format.", 401);
+  }
+
   // 2. Issuer / audience / expiry.
   const issuer = stringClaim(claims, "iss", "issuer");
   const audience =
@@ -109,8 +178,22 @@ export async function POST(req: NextRequest) {
     return error("E_UNAUTHORIZED", "Audience mismatch.", 401);
   }
   const exp = typeof claims.exp === "number" ? claims.exp : Number(claims.exp);
-  if (Number.isFinite(exp) && exp * 1000 < Date.now()) {
+  // A missing or unreadable exp is a refusal, not a pass: an assertion
+  // without an expiry can be replayed forever.
+  if (!Number.isFinite(exp)) {
+    return error("E_UNAUTHORIZED", "Assertion carries no finite expiry.", 401);
+  }
+  if (exp * 1000 < Date.now()) {
     return error("E_UNAUTHORIZED", "Assertion expired.", 401);
+  }
+  const skewMs = 300_000;
+  const iat = Number(claims.iat);
+  if (Number.isFinite(iat) && iat * 1000 > Date.now() + skewMs) {
+    return error("E_UNAUTHORIZED", "Assertion was issued in the future.", 401);
+  }
+  const nbf = Number(claims.nbf);
+  if (Number.isFinite(nbf) && nbf * 1000 > Date.now() + skewMs) {
+    return error("E_UNAUTHORIZED", "Assertion is not valid yet.", 401);
   }
 
   // 3. Normalise into the verified-assertion shape.

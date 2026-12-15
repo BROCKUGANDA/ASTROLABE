@@ -10,10 +10,13 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   authorizeScim,
   deactivateUser,
+  scimAudit,
   setUserActive,
   userById,
   userResource,
 } from "@/lib/auth/scim";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
+import { RATE_LIMITS } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -32,6 +35,8 @@ interface ScimPatch {
 }
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const gate = enforceRateLimit(req, "general", RATE_LIMITS.general, "scim");
+  if (!gate.ok) return gate.response ?? scimError(429, "Too many requests");
   if (!authorizeScim(req.headers.get("authorization"))) return scimError(401, "Unauthorized");
   const { id } = await ctx.params;
   const user = userById(id);
@@ -40,6 +45,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 }
 
 export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const gate = enforceRateLimit(req, "general", RATE_LIMITS.general, "scim");
+  if (!gate.ok) return gate.response ?? scimError(429, "Too many requests");
   if (!authorizeScim(req.headers.get("authorization"))) return scimError(401, "Unauthorized");
   const { id } = await ctx.params;
   if (!userById(id)) return scimError(404, "User not found");
@@ -56,6 +63,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   }
   if (next === null) return scimError(400, "Only a replace of `active` is supported");
   const result = setUserActive(id, next);
+  scimAudit("user.update", id, `active=${next}`);
   return NextResponse.json(
     { ...userResource(result.user), sessionsRevoked: result.sessionsRevoked },
     { headers: { "content-type": SCIM_JSON } },
@@ -63,9 +71,12 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
 }
 
 export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const gate = enforceRateLimit(req, "general", RATE_LIMITS.general, "scim");
+  if (!gate.ok) return gate.response ?? scimError(429, "Too many requests");
   if (!authorizeScim(req.headers.get("authorization"))) return scimError(401, "Unauthorized");
   const { id } = await ctx.params;
   if (!userById(id)) return scimError(404, "User not found");
   const user = deactivateUser(id);
+  scimAudit("user.deactivate", id);
   return NextResponse.json(userResource(user), { headers: { "content-type": SCIM_JSON } });
 }

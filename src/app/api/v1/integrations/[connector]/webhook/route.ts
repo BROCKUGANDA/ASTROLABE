@@ -15,8 +15,16 @@
 import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { appendAudit } from "@/lib/privacy/audit";
-import { connectorById, verifyWebhookSignature, webhookEventId } from "@/lib/connectors/framework";
+import {
+  connectorById,
+  connectorManifest,
+  verifyWebhookSignature,
+  webhookEventId,
+} from "@/lib/connectors/framework";
 import { ingestEvents } from "@/lib/events/store";
+import { resolveSecret } from "@/lib/integrations/secrets";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
+import { RATE_LIMITS } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -29,8 +37,29 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ connector:
     return error("E_NOT_FOUND", "Unknown connector.", 404);
   }
 
-  const secretEnv = `ASTROLABE_WEBHOOK_SECRET_${connector.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
-  const secret = process.env[secretEnv] ?? process.env.ASTROLABE_WEBHOOK_SECRET;
+  // A suspended or revoked connector accepts nothing, however valid the
+  // signature: an operator pausing a source expects the pause to hold.
+  const manifest = connectorManifest(connector);
+  if (manifest && manifest.state !== "active") {
+    appendAudit({
+      actor: `connector:${connector}`,
+      actorRole: "system",
+      action: "integration.webhook.rejected",
+      subject: connector,
+      lawfulBasis: "legitimate_interests",
+      purpose: `connector_${manifest.state}`,
+    });
+    return error("E_FORBIDDEN", "This connector is not accepting events.", 403);
+  }
+
+  // Authenticate the caller before doing any work on the body.
+  const gate = enforceRateLimit(req, "general", RATE_LIMITS.general, `webhook:${connector}`);
+  if (!gate.ok) {
+    return gate.response ?? error("E_RATE_LIMIT", "Too many requests. Please wait.", 429);
+  }
+
+  const secretRef = `ASTROLABE_WEBHOOK_SECRET_${connector.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+  const secret = resolveSecret(secretRef) ?? resolveSecret("ASTROLABE_WEBHOOK_SECRET") ?? undefined;
   const rawBody = await req.text();
   const verification = verifyWebhookSignature({
     rawBody,

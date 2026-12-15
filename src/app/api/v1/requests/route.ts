@@ -42,7 +42,15 @@ const PAGE_SIZE = 50;
 
 export async function GET(req: NextRequest) {
   const start = Date.now();
-  const employeeId = req.nextUrl.searchParams.get("employeeId");
+  // Listing requests is a read of employee records, so it needs a session,
+  // exactly like the history route for a single request. An employee's own
+  // list is forced to the session subject: a caller-supplied employeeId can
+  // narrow it, never widen it to someone else's tickets.
+  const auth = await guard(req, "requests.read");
+  if (!auth.ok) return auth.response;
+
+  const requestedEmployeeId = req.nextUrl.searchParams.get("employeeId");
+  const employeeId = auth.session.role === "employee" ? auth.session.sub : requestedEmployeeId;
   const cursor = req.nextUrl.searchParams.get("cursor");
 
   let items = [...serviceRequests].sort((a, b) => a.openedAt.localeCompare(b.openedAt));

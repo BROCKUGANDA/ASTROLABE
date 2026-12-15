@@ -29,7 +29,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { resolveSecret } from "@/lib/integrations/secrets";
 import { revokeSessionsFor } from "@/lib/privacy/session-store";
-import type { ActorRole } from "@/lib/privacy/audit";
+import { appendAudit, type ActorRole } from "@/lib/privacy/audit";
 
 export const SCIM_AUTH_SECRET_REF = "ASTROLABE_SCIM_TOKEN";
 
@@ -227,12 +227,27 @@ export function groupResource(group: ScimGroup): Record<string, unknown> {
     id: group.id,
     displayName: group.displayName,
     members: group.members.map((value) => ({ value })),
+    // The roles a group carries are the reason it exists; a client that
+    // cannot see them cannot reconcile what it provisioned.
+    roles: [...group.roles],
     meta: {
       resourceType: "Group",
       created: group.createdAt,
       lastModified: group.updatedAt,
     },
   };
+}
+
+/** One audit row per SCIM mutation, so provisioning has a trail too. */
+export function scimAudit(action: string, subject: string, purpose = "provisioning"): void {
+  appendAudit({
+    actor: "scim",
+    actorRole: "system",
+    action: `scim.${action}`,
+    subject,
+    lawfulBasis: "legitimate_interests",
+    purpose,
+  });
 }
 
 export function clearScimForTesting(): void {
