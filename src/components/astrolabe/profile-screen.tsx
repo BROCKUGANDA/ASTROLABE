@@ -18,6 +18,8 @@ import { useAppStore, type ActiveSession } from "@/lib/store/app-store";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { reauthenticate } from "@/lib/session-client";
+import { NOW } from "@/lib/data/pack";
+import { AlertTriangle } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
 interface ProfileData {
@@ -44,6 +46,8 @@ export function ProfileScreen() {
   const ar = locale === "ar";
   const [data, setData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [reauthenticating, setReauthenticating] = useState(false);
@@ -165,35 +169,39 @@ export function ProfileScreen() {
 
   useEffect(() => {
     (async () => {
+      setLoading(true);
+      setLoadError(null);
       try {
         const res = await fetch(
-          `/api/v1/journey/me?employeeId=${employeeId}&asOf=2024-10-19T10:00:00.000Z`,
+          `/api/v1/journey/me?employeeId=${employeeId}&asOf=${encodeURIComponent(NOW.toISOString())}`,
         );
         const json = await res.json();
-        if (json.ok && json.data) {
-          const e = json.data.employee;
-          setData({
-            displayName: e.displayName,
-            displayNameAr: e.displayNameAr,
-            role: e.role,
-            roleAr: e.roleAr,
-            team: e.team,
-            location: e.location,
-            startDate: e.startDate,
-            manager: e.manager || { name: "Not assigned", role: "" },
-            hrbp: e.hrbp || { name: "Not assigned", role: "" },
-            journeyType: e.journeyType,
-            stage: json.data.stage,
-            dayInStage: json.data.dayInStage,
-          });
+        if (!json.ok || !json.data) {
+          setLoadError(json?.error?.message ?? `HTTP ${res.status}`);
+          return;
         }
-      } catch {
-        /* noop */
+        const e = json.data.employee;
+        setData({
+          displayName: e.displayName,
+          displayNameAr: e.displayNameAr,
+          role: e.role,
+          roleAr: e.roleAr,
+          team: e.team,
+          location: e.location,
+          startDate: e.startDate,
+          manager: e.manager || { name: "Not assigned", role: "" },
+          hrbp: e.hrbp || { name: "Not assigned", role: "" },
+          journeyType: e.journeyType,
+          stage: json.data.stage,
+          dayInStage: json.data.dayInStage,
+        });
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "network error");
       } finally {
         setLoading(false);
       }
     })();
-  }, [employeeId]);
+  }, [employeeId, reloadKey]);
 
   if (loading) {
     return (
@@ -203,7 +211,41 @@ export function ProfileScreen() {
     );
   }
 
-  if (!data) return null;
+  if (!data) {
+    // A failed fetch used to return null: a blank screen with no message
+    // and no way back. Say what happened and offer the retry.
+    return (
+      <div className="max-w-[700px] mx-auto px-4 py-10" role="alert">
+        <div
+          className="ast-card p-6 flex flex-col sm:flex-row sm:items-center gap-4"
+          style={{ borderColor: "rgba(220,38,38,0.4)" }}
+        >
+          <div
+            className="flex items-center justify-center w-11 h-11 rounded-full shrink-0"
+            style={{ background: "rgba(220,38,38,0.12)", color: "var(--status-friction)" }}
+          >
+            <AlertTriangle className="w-5 h-5" strokeWidth={1.75} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-[15px] font-medium" style={{ color: "var(--text-hi)" }}>
+              {ar ? "تعذّر تحميل ملفك الآن." : "We couldn't load your profile right now."}
+            </p>
+            <p className="text-[13px] mt-1" style={{ color: "var(--text-mid)" }}>
+              {loadError ?? (ar ? "خطأ شبكة" : "Network error")}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setReloadKey((k) => k + 1)}
+            className="rounded-[10px] px-3 py-2 text-sm font-semibold shrink-0"
+            style={{ background: "var(--brand-600)", color: "#fff" }}
+          >
+            {ar ? "إعادة المحاولة" : "Try again"}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const name = ar && data.displayNameAr ? data.displayNameAr : data.displayName;
   const role = ar && data.roleAr ? data.roleAr : data.role;

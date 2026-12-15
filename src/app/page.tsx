@@ -260,22 +260,25 @@ export default function Home() {
       if (result.employeeId && result.employeeId !== employeeId) {
         setEmployee(result.employeeId);
       }
-      setSession({ key: `${nextRole}:${result.employeeId ?? employeeId}`, state: "ready" });
+      const key = `${nextRole}:${result.employeeId ?? employeeId}`;
       // Adopt the server's own view of the session before opening the door.
       // The console opens on the identity the server issued, not on the
       // browser's optimism: if the server will not say who this is, the
-      // browser stays outside.
+      // browser stays outside with a retry, never on a blank screen.
       const info = await fetchSession();
-      if (info) {
-        setActiveSession({
-          id: info.id,
-          role: info.role,
-          name: info.name,
-          scope: info.scope,
-          expiresAt: info.expiresAt,
-          reauthAt: info.reauthAt,
-        });
+      if (!info) {
+        setSession({ key, state: "failed" });
+        return;
       }
+      setSession({ key, state: "ready" });
+      setActiveSession({
+        id: info.id,
+        role: info.role,
+        name: info.name,
+        scope: info.scope,
+        expiresAt: info.expiresAt,
+        reauthAt: info.reauthAt,
+      });
       setGate("signed-in");
     },
     [role, employeeId, setRole, setEmployee, setActiveSession],
@@ -702,8 +705,11 @@ export default function Home() {
           </div>
         )}
 
-        {/* Degraded banner */}
-        {degradedLevel !== "L0" && (
+        {/* Degraded banner. The L1–L4 levels are set by the Judge console's
+            scenario controls; this build has no client-side enforcement that
+            would make the promises below true elsewhere, so an employee never
+            sees them. Judge mode shows them as labelled demonstration. */}
+        {role === "judge" && degradedLevel !== "L0" && (
           <div
             className="px-4 sm:px-6 lg:px-8 py-2 text-[11px] flex items-center gap-2"
             style={{
@@ -740,41 +746,81 @@ export default function Home() {
 
       {/* ========== MAIN ========== */}
       <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+        {/* The door's own states are role-independent: a privileged console
+            that cannot start a session must see the same honest pending /
+            failed screen an employee does, never a blank main. */}
+        {sessionState === "pending" && (
+          <div className="rounded-[14px] border p-6" style={{ borderColor: "var(--border)" }}>
+            <div className="flex items-center gap-3">
+              <Compass className="h-4 w-4 animate-spin" style={{ color: "var(--brand-500)" }} />
+              <span className="text-sm">
+                {role === "employee"
+                  ? locale === "ar"
+                    ? `جارٍ تسجيل دخولك باسم ${employeeId}…`
+                    : `Signing you in as ${employeeId}…`
+                  : locale === "ar"
+                    ? "جارٍ فتح لوحة التحكم…"
+                    : "Opening your console…"}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  invalidateSession();
+                  setActiveSession(null);
+                  setGate("signed-out");
+                }}
+                className="ml-auto rounded-[10px] px-3 py-1.5 text-xs font-semibold"
+                style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
+              >
+                {locale === "ar" ? "إلغاء" : "Cancel"}
+              </button>
+            </div>
+          </div>
+        )}
+        {sessionState === "failed" && (
+          <div
+            className="rounded-[14px] border p-6"
+            style={{ borderColor: "var(--status-friction)" }}
+          >
+            <p className="text-sm font-semibold">
+              {locale === "ar" ? "تعذّر بدء الجلسة." : "We could not start your session."}
+            </p>
+            <p className="mt-1 text-sm" style={{ color: "var(--text-mid)" }}>
+              {locale === "ar"
+                ? "لم يُفقد شيء. لم يقبل الخادم الهوية التي طلبتها هذه اللوحة، فلم تُحمَّل أي بيانات."
+                : "Nothing was lost. The server did not accept the identity this console asked for, so no data was loaded."}
+            </p>
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  invalidateSession();
+                  void ensureSession(role as ConsoleRole, employeeId).then((ok) =>
+                    setSession({ key: `${role}:${employeeId}`, state: ok ? "ready" : "failed" }),
+                  );
+                }}
+                className="rounded-[10px] px-3 py-2 text-sm font-semibold"
+                style={{ background: "var(--brand-600)", color: "#fff" }}
+              >
+                {locale === "ar" ? "إعادة المحاولة" : "Try again"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  invalidateSession();
+                  setActiveSession(null);
+                  setGate("signed-out");
+                }}
+                className="rounded-[10px] px-3 py-2 text-sm font-semibold"
+                style={{ border: "1px solid var(--border)", color: "var(--text-mid)" }}
+              >
+                {locale === "ar" ? "العودة إلى تسجيل الدخول" : "Back to sign-in"}
+              </button>
+            </div>
+          </div>
+        )}
         {role === "employee" && (
           <>
-            {sessionState === "pending" && (
-              <div className="rounded-[14px] border p-6" style={{ borderColor: "var(--border)" }}>
-                <div className="flex items-center gap-3">
-                  <Compass className="h-4 w-4 animate-spin" style={{ color: "var(--brand-500)" }} />
-                  <span className="text-sm">Signing you in as {employeeId}…</span>
-                </div>
-              </div>
-            )}
-            {sessionState === "failed" && (
-              <div
-                className="rounded-[14px] border p-6"
-                style={{ borderColor: "var(--status-friction)" }}
-              >
-                <p className="text-sm font-semibold">We could not start your session.</p>
-                <p className="mt-1 text-sm" style={{ color: "var(--text-mid)" }}>
-                  Nothing was lost. The server did not accept the identity this console asked for,
-                  so no data was loaded.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    invalidateSession();
-                    void ensureSession(role as ConsoleRole, employeeId).then((ok) =>
-                      setSession({ key: `${role}:${employeeId}`, state: ok ? "ready" : "failed" }),
-                    );
-                  }}
-                  className="mt-3 rounded-[10px] px-3 py-2 text-sm font-semibold"
-                  style={{ background: "var(--brand-600)", color: "#fff" }}
-                >
-                  Try again
-                </button>
-              </div>
-            )}
             {sessionState === "ready" && view === "today" && <TodayScreen />}
             {sessionState === "ready" && view === "journey" && <JourneyScreen />}
             {sessionState === "ready" && view === "ask" && <AskScreen />}

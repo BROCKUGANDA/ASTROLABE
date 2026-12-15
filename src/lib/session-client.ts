@@ -22,8 +22,33 @@ interface HeldSession {
   employeeId?: string;
 }
 
-let inflight: Promise<boolean> | null = null;
+/**
+ * In-flight sign-ins, keyed by role *and* person. A single shared promise
+ * used to dedupe every caller regardless of whom it was signing in: a
+ * pending sign-in for one employee would swallow a request for another and
+ * resolve the wrong person. One key, one promise.
+ */
+const inflight = new Map<string, Promise<boolean>>();
 let signedInAs: HeldSession | null = null;
+
+/**
+ * fetch with a deadline. Without one, a stalled network leaves the door in
+ * "Signing you in…" forever with no error and no retry. The timeout aborts
+ * the request so the caller can always reach a failed state.
+ */
+async function fetchWithTimeout(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs = 8000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function currentSessionSubject(): string | null {
   return signedInAs?.subject ?? null;
@@ -31,7 +56,7 @@ export function currentSessionSubject(): string | null {
 
 export function invalidateSession(): void {
   signedInAs = null;
-  inflight = null;
+  inflight.clear();
 }
 
 /** What the server says about the session cookie the browser already holds. */
@@ -52,7 +77,7 @@ export interface SessionInfo {
  */
 export async function fetchSession(): Promise<SessionInfo | null> {
   try {
-    const response = await fetch("/api/v1/auth/session", {
+    const response = await fetchWithTimeout("/api/v1/auth/session", {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
@@ -96,7 +121,7 @@ export interface EntryConfig {
 
 export async function fetchEntryConfig(): Promise<EntryConfig | null> {
   try {
-    const response = await fetch("/api/v1/auth/entry", {
+    const response = await fetchWithTimeout("/api/v1/auth/entry", {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
@@ -114,7 +139,7 @@ async function post(
   headers: Record<string, string> = {},
   employeeId?: string,
 ): Promise<boolean> {
-  const response = await fetch("/api/v1/auth/sign-in", {
+  const response = await fetchWithTimeout("/api/v1/auth/sign-in", {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json", ...headers },
@@ -138,7 +163,7 @@ async function post(
  * lets the deployment refuse.
  */
 export async function signInAsDemoConsole(consoleId: "admin" | "judge"): Promise<boolean> {
-  const response = await fetch("/api/v1/auth/console", {
+  const response = await fetchWithTimeout("/api/v1/auth/console", {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
@@ -174,9 +199,11 @@ export async function ensureSession(role: ConsoleRole, employeeId: string): Prom
     const samePerson = signedInAs.employeeId === employeeId;
     if (role === "employee" ? signedInAs.subject === employeeId : samePerson) return true;
   }
-  if (inflight) return inflight;
+  const key = `${role}:${employeeId}`;
+  const existing = inflight.get(key);
+  if (existing) return existing;
 
-  inflight = (async () => {
+  const started = (async (): Promise<boolean> => {
     try {
       if (role === "employee") return await post({ employeeId }, {}, employeeId);
       if (role === "hrbp") return await post({ employeeId, actingAs: "hrbp" }, {}, employeeId);
@@ -191,15 +218,16 @@ export async function ensureSession(role: ConsoleRole, employeeId: string): Prom
       if (role === "admin") return await signInAsDemoConsole("admin");
       return await signInAsDemoConsole("judge");
     } finally {
-      inflight = null;
+      inflight.delete(key);
     }
   })();
-  return inflight;
+  inflight.set(key, started);
+  return started;
 }
 
 /** Re-authenticate for consent changes and data exports (PRD §29 030, 263). */
 export async function reauthenticate(): Promise<boolean> {
-  const response = await fetch("/api/v1/auth/session", {
+  const response = await fetchWithTimeout("/api/v1/auth/session", {
     method: "PUT",
     credentials: "same-origin",
   });
@@ -215,13 +243,18 @@ export async function reauthenticate(): Promise<boolean> {
  * devices signed in; the session panel offers it as an explicit choice.
  */
 export async function signOut(scope: "this-device" | "all" = "all"): Promise<void> {
-  await fetch("/api/v1/auth/session", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ scope }),
-  });
-  invalidateSession();
+  try {
+    await fetchWithTimeout("/api/v1/auth/session", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scope }),
+    });
+  } finally {
+    // The local session is gone either way: a sign-out the server did not
+    // hear still must not leave this browser believing it is signed in.
+    invalidateSession();
+  }
 }
 
 /** A short-lived pulse read needs a declared purpose header (PRD §29 205). */

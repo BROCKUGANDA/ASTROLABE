@@ -84,11 +84,51 @@ export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
       setEntry(cfg);
       setPersonaId(cfg?.personas?.[0]?.id ?? "");
       setLoaded(true);
+      if (!cfg) {
+        // A failed fetch used to render as an empty door with every control
+        // disabled and no explanation. Say so, and make retry possible.
+        setError(
+          ar
+            ? "تعذّر الوصول إلى خدمة تسجيل الدخول. أعد المحاولة."
+            : "We could not reach the sign-in service. Please retry.",
+        );
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [config]);
+  }, [config, ar]);
+
+  // A navigation to a dead identity-provider URL never fires pagehide/pageshow
+  // in this tab, so a stuck "sso" busy state would disable the whole door
+  // forever. Races and dead ends both come back here.
+  useEffect(() => {
+    const reset = () => setBusy(null);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") reset();
+    };
+    window.addEventListener("pageshow", reset);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pageshow", reset);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  // Upper bound on any busy state: if the action has not navigated or
+  // resolved within 10s, the controls re-enable with an explanatory error.
+  useEffect(() => {
+    if (busy === null) return;
+    const timer = window.setTimeout(() => {
+      setBusy(null);
+      setError(
+        ar
+          ? "استغرق هذا وقتًا أطول من المتوقع. لم يُفقد شيء — حاول مرة أخرى."
+          : "That took longer than expected. Nothing was lost — please try again.",
+      );
+    }, 10_000);
+    return () => window.clearTimeout(timer);
+  }, [busy, ar]);
 
   const onMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const el = trackRef.current;
