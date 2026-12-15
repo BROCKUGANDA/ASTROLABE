@@ -50,7 +50,9 @@ export type DurableTable =
   | "webhook_subscription"
   | "session_revocation"
   | "notification_prefs"
-  | "erasure_request";
+  | "erasure_request"
+  | "manager_outline"
+  | "service_prefs";
 
 export interface DurableRow {
   key: string;
@@ -200,6 +202,8 @@ export interface RehydrateReport {
   sessionRevocations: number;
   notificationPreferences: number;
   erasureRequests: number;
+  managerOutlines: number;
+  servicePrefs: number;
 }
 
 /**
@@ -229,6 +233,8 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     revocationRowsRaw,
     notificationRowsRaw,
     erasureRowsRaw,
+    outlineRowsRaw,
+    servicePrefsRowsRaw,
   ] = await Promise.all([
     backend.loadAll("audit"),
     backend.loadAll("event_admitted"),
@@ -249,6 +255,8 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     backend.loadAll("session_revocation"),
     backend.loadAll("notification_prefs"),
     backend.loadAll("erasure_request"),
+    backend.loadAll("manager_outline"),
+    backend.loadAll("service_prefs"),
   ]);
 
   const auditMod = await import("@/lib/privacy/audit");
@@ -362,6 +370,16 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     })),
   );
 
+  const workspacePrefsMod = await import("@/lib/ops/workspace-prefs");
+  const workspacePrefsRestored = workspacePrefsMod.restoreWorkspacePrefs({
+    outlines: outlineRowsRaw.map(
+      (r) => r.payload,
+    ) as Parameters<typeof workspacePrefsMod.restoreWorkspacePrefs>[0]["outlines"],
+    servicePrefs: servicePrefsRowsRaw.map(
+      (r) => r.payload,
+    ) as Parameters<typeof workspacePrefsMod.restoreWorkspacePrefs>[0]["servicePrefs"],
+  });
+
   const erasureMod = await import("@/lib/privacy/retention");
   const erasureRequests = erasureMod.restoreErasureRequests(
     erasureRowsRaw.map((r) => r.payload) as Parameters<typeof erasureMod.restoreErasureRequests>[0],
@@ -390,6 +408,8 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     sessionRevocations,
     notificationPreferences,
     erasureRequests,
+    managerOutlines: workspacePrefsRestored.outlines,
+    servicePrefs: workspacePrefsRestored.servicePrefs,
   };
   logger.info("durable rehydrate complete", { ...report });
   return report;

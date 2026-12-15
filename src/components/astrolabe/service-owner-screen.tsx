@@ -265,76 +265,6 @@ function parsePolicyRef(ref: string): {
   };
 }
 
-/**
- * Build a synthetic payload view from the schema + employee.
- * In production this would come from the request row itself; here we
- * synthesise a plausible payload using prefillFrom hints so the
- * service owner sees the same shape of data they would in production.
- */
-function buildPayloadView(
-  schema: IntakeSchema,
-  employee: Employee,
-): Record<string, { label: string; labelAr: string; value: string; prefilled: boolean }> {
-  const out: Record<string, { label: string; labelAr: string; value: string; prefilled: boolean }> =
-    {};
-  for (const field of schema.fields) {
-    let value = "";
-    let prefilled = false;
-    if (field.prefillFrom === "employee.location") {
-      value = employee.location;
-      prefilled = true;
-    } else if (field.prefillFrom === "employee.stage") {
-      value = employee.stage;
-      prefilled = true;
-    } else if (field.prefillFrom === "employee.startDate") {
-      value = employee.startDate.slice(0, 10);
-      prefilled = true;
-    } else if (field.prefillFrom === "employee.role") {
-      value = employee.role;
-      prefilled = true;
-    } else if (field.prefillFrom === "step.key") {
-      value = "—";
-      prefilled = true;
-    } else if (field.prefillFrom === "step.dueAt") {
-      value = "—";
-      prefilled = true;
-    } else {
-      // Synthesise plausible free-text values
-      if (field.type === "checkbox") {
-        value = field.required ? "Yes" : "—";
-      } else if (field.type === "select" && field.options && field.options.length > 0) {
-        value = field.options[0].label;
-      } else if (field.type === "number") {
-        value = "1";
-      } else if (field.type === "textarea") {
-        value = "—";
-      } else if (field.type === "date") {
-        value = "2024-10-15";
-      } else {
-        value = "—";
-      }
-    }
-    out[field.key] = { label: field.label, labelAr: field.labelAr, value, prefilled };
-  }
-  return out;
-}
-
-function fieldTypeDef(t: IntakeField["type"]): string {
-  switch (t) {
-    case "select":
-      return "select";
-    case "date":
-      return "date";
-    case "checkbox":
-      return "checkbox";
-    case "textarea":
-      return "textarea";
-    case "number":
-      return "number";
-    default:
-      return "text";
-  }
-}
 
 /* ---------- Skeleton ---------- */
 
@@ -387,13 +317,29 @@ function ErrorBanner({ message, onRetry }: { message: string; onRetry: () => voi
 function PayloadView({ request, locale }: { request: ServiceRequest; locale: "en" | "ar" }) {
   const schema = INTAKE_SCHEMAS[request.type];
   const employee = findEmployee(request.employeeId);
-  const payload = employee ? buildPayloadView(schema, employee) : {};
+  const summaryRows: { label: string; labelAr: string; value: string }[] = [
+    { label: "Reference", labelAr: "المرجع", value: request.ref },
+    { label: "Type", labelAr: "النوع", value: request.type },
+    { label: "Status", labelAr: "الحالة", value: request.status },
+    {
+      label: "Employee",
+      labelAr: "الموظف",
+      value: employee ? `${employee.displayName} (${request.employeeId})` : request.employeeId,
+    },
+    { label: "Opened", labelAr: "فُتح في", value: request.openedAt.slice(0, 16).replace("T", " ") },
+    { label: "SLA", labelAr: "اتفاقية الخدمة", value: `${request.slaHours}h` },
+    { label: "Reassignments", labelAr: "إعادة الإسناد", value: String(request.reassignCount) },
+    { label: "Returns", labelAr: "الإرجاعات", value: String(request.returnCount) },
+    { label: "Assignee", labelAr: "المسند إليه", value: request.assignee },
+  ];
   const citation = parsePolicyRef(schema.policyRef);
   const assignee = findAssignee(request.assignee);
 
   return (
     <div className="mt-3 space-y-3">
-      {/* Payload fields */}
+      {/* Intake summary — fields from the request record itself. The intake
+          payload values are not retained by this build (only their hash),
+          so nothing here is synthesised to fill the space. */}
       <div className="rounded-[10px] overflow-hidden" style={{ border: "1px solid var(--border)" }}>
         <div
           className="px-3 py-2 text-[10px] uppercase tracking-[0.14em] flex items-center gap-2"
@@ -404,76 +350,33 @@ function PayloadView({ request, locale }: { request: ServiceRequest; locale: "en
           }}
         >
           <FileText className="w-3 h-3" strokeWidth={1.75} />
-          {locale === "ar" ? "حمولة الطلب الكاملة" : "Full intake payload"}
+          {locale === "ar" ? "ملخص الطلب" : "Intake summary"}
         </div>
         <div className="divide-y" style={{ borderColor: "var(--border-soft)" }}>
-          {schema.fields.map((field) => {
-            const v = payload[field.key];
-            return (
-              <div
-                key={field.key}
-                className="grid grid-cols-1 sm:grid-cols-[1fr_2fr] gap-1 sm:gap-3 px-3 py-2.5"
-                style={{ borderColor: "var(--border-soft)" }}
+          {summaryRows.map((row) => (
+            <div
+              key={row.label}
+              className="grid grid-cols-1 sm:grid-cols-[1fr_2fr] gap-1 sm:gap-3 px-3 py-2.5"
+              style={{ borderColor: "var(--border-soft)" }}
+            >
+              <span className="text-[12px] truncate" style={{ color: "var(--text-mid)" }}>
+                {locale === "ar" ? row.labelAr : row.label}
+              </span>
+              <span
+                className="text-[13px] font-medium truncate"
+                style={{ color: "var(--text-hi)" }}
+                dir="ltr"
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className="text-[11px] font-mono tabular shrink-0"
-                    style={{ color: "var(--text-lo)" }}
-                    dir="ltr"
-                  >
-                    {field.key}
-                  </span>
-                  <span className="text-[12px] truncate" style={{ color: "var(--text-mid)" }}>
-                    {locale === "ar" ? field.labelAr : field.label}
-                  </span>
-                  {v?.prefilled && (
-                    <span
-                      className="ast-chip text-[10px] shrink-0"
-                      style={{
-                        color: "var(--brand-400)",
-                        background: "rgba(22,154,165,0.08)",
-                        borderColor: "rgba(22,154,165,0.25)",
-                        height: 18,
-                        padding: "0 6px",
-                      }}
-                    >
-                      {locale === "ar" ? "مُعبّأ مسبقاً" : "prefilled"}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className="text-[13px] font-medium truncate"
-                    style={{ color: "var(--text-hi)" }}
-                    dir="ltr"
-                  >
-                    {v?.value || "—"}
-                  </span>
-                  <span
-                    className="text-[10px] uppercase tracking-[0.1em] shrink-0"
-                    style={{ color: "var(--text-lo)" }}
-                  >
-                    {fieldTypeDef(field.type)}
-                  </span>
-                  {field.required && (
-                    <span
-                      className="ast-chip text-[10px] shrink-0"
-                      style={{
-                        color: "var(--accent-500)",
-                        background: "rgba(201,162,39,0.08)",
-                        borderColor: "rgba(201,162,39,0.32)",
-                        height: 18,
-                        padding: "0 6px",
-                      }}
-                    >
-                      {locale === "ar" ? "ضروري" : "required"}
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                {row.value}
+              </span>
+            </div>
+          ))}
         </div>
+        <p className="px-3 py-2 text-[11px]" style={{ color: "var(--text-lo)" }}>
+          {locale === "ar"
+            ? "قيم الحمولة الأصلية غير محفوظة في هذا البناء — تُعرض البصمة فقط."
+            : "Original payload values are not retained in this build — the hash is shown instead."}
+        </p>
       </div>
 
       {/* Auto-attached context */}
@@ -1282,14 +1185,6 @@ function computeBreachReasons(items: ServiceRequest[]): BreachReason[] {
    fabricated from a seed). The queue is real, so the queue is what gets
    measured — see QueuePerformance below. */
 
-function hashStr(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) {
-    h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  }
-  return h;
-}
-
 /* ---------- Breach reasons bar chart ---------- */
 
 function BreachReasonsChart({ items, locale }: { items: ServiceRequest[]; locale: "en" | "ar" }) {
@@ -1365,19 +1260,10 @@ function BreachReasonsChart({ items, locale }: { items: ServiceRequest[]; locale
    summary, and a 4-week utilization trend sparkline.
    --------------------------------------------------------------- */
 
-/* Deterministic PRNG — used for synthetic per-day committed counts
-   and the 4-week utilization trend. The hashStr() helper already
-   exists in this file. */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+/* No PRNG: per-day committed counts and a 4-week trend used to be seeded
+   from the queue size and rendered as if measured. They were deleted —
+   nothing in this build records daily commitments, so the calendar shows
+   the owner's own capacity declaration against the live open-queue count. */
 
 const WEEKDAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAY_SHORT_AR = ["إثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت", "أحد"];
@@ -1400,50 +1286,36 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
   );
 
   // Per-day capacity (editable, default 3) and per-day leave toggle.
-  // Initialised once from a deterministic seed so the demo is stable.
-  const [capacityByDay, setCapacityByDay] = useState<number[]>(() => {
-    const rand = mulberry32(hashStr("cap-seed-v1"));
-    return Array.from({ length: 7 }, () => 2 + Math.floor(rand() * 3)); // 2..4
-  });
+  // Defaults are a flat declaration, replaced by the saved one on load.
+  const [capacityByDay, setCapacityByDay] = useState<number[]>([3, 3, 3, 3, 3, 3, 3]);
   const [leaveByDay, setLeaveByDay] = useState<boolean[]>(() =>
     Array.from({ length: 7 }, () => false),
   );
   const [saving, setSaving] = useState(false);
 
-  // Per-day committed count — synthetic, deterministic. The total is
-  // capped near the number of open items so the calendar feels live.
-  const committedByDay = useMemo(() => {
-    const rand = mulberry32(hashStr("committed-seed-v1"));
-    const total = openItems.length;
-    // Distribute `total` across 7 days with a weekday bias (Mon-Thu get
-    // more, Fri-Sat get fewer because of UAE weekend).
-    const weights = [1.0, 1.0, 1.0, 1.0, 0.3, 0.3, 0.6];
-    const raw = weights.map((w) => w * (0.6 + rand() * 0.8));
-    const rawSum = raw.reduce((a, b) => a + b, 0) || 1;
-    const counts = raw.map((r) => Math.round((r / rawSum) * total));
-    // Fix rounding drift on the last day
-    const drift = total - counts.reduce((a, b) => a + b, 0);
-    counts[6] = Math.max(0, counts[6] + drift);
-    return counts;
-  }, [openItems.length]);
+  // Load the saved declaration (server state, survives reload/restart).
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/v1/service-owner/prefs", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (cancelled || !j?.data) return;
+        if (Array.isArray(j.data.capacityByDay)) setCapacityByDay(j.data.capacityByDay);
+        if (Array.isArray(j.data.leaveByDay)) setLeaveByDay(j.data.leaveByDay);
+      })
+      .catch(() => {
+        /* offline: keep the editable defaults, unsaved */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  // 4-week utilization trend (committed/capacity % per week).
-  const utilizationTrend = useMemo(() => {
-    const rand = mulberry32(hashStr("util-trend-v1"));
-    return Array.from({ length: 4 }, (_, i) => {
-      // Recent weeks trend toward current utilization
-      const currentUtil = (() => {
-        const cap = capacityByDay.reduce((a, b) => a + b, 0) || 1;
-        const com = committedByDay.reduce((a, b) => a + b, 0);
-        return Math.min(100, Math.round((com / cap) * 100));
-      })();
-      const noise = (rand() - 0.5) * 24 * (1 - i / 5);
-      return Math.max(0, Math.min(100, Math.round(currentUtil + noise - (3 - i) * 4)));
-    });
-  }, [capacityByDay, committedByDay]);
-
-  const totalCapacity = capacityByDay.reduce((a, b) => a + b, 0);
-  const totalCommitted = committedByDay.reduce((a, b) => a + b, 0);
+  const totalCapacity = capacityByDay.reduce(
+    (sum, c, i) => sum + (leaveByDay[i] ? 0 : c),
+    0,
+  );
+  const totalCommitted = openItems.length;
   const totalAvailable = Math.max(0, totalCapacity - totalCommitted);
   const currentUtilization =
     totalCapacity > 0 ? Math.round((totalCommitted / totalCapacity) * 100) : 0;
@@ -1467,11 +1339,17 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
   const handleSave = async () => {
     setSaving(true);
     try {
-      await new Promise((r) => setTimeout(r, 280));
+      const res = await fetch("/api/v1/service-owner/prefs", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ capacityByDay, leaveByDay }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
       toast.success(ar ? "حُفظت الطاقة الأسبوعية" : "Weekly capacity saved", {
         description: ar
-          ? `الطاقة: ${totalCapacity} · ملتزم: ${totalCommitted} · متاح: ${totalAvailable}. ${simulatedNote(true, { en: "not saved to a system of record", ar: "لم يُحفظ في نظام مرجعي" })}`
-          : `Capacity ${totalCapacity} · committed ${totalCommitted} · available ${totalAvailable}. ${simulatedNote(false, { en: "not saved to a system of record", ar: "لم يُحفظ في نظام مرجعي" })}`,
+          ? `الطاقة: ${totalCapacity} · في القائمة المفتوحة: ${totalCommitted} · متاح: ${totalAvailable}.`
+          : `Capacity ${totalCapacity} · open queue ${totalCommitted} · available ${totalAvailable}.`,
       });
     } catch (e) {
       toast.error(ar ? "تعذّر الحفظ" : "Couldn't save", {
@@ -1490,9 +1368,6 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
         ? "var(--status-watch)"
         : "var(--status-friction)";
 
-  // Utilization warning
-  const overloaded = currentUtilization > 90;
-  const hasCapacity = currentUtilization < 50;
 
   return (
     <div className="ast-card-2 p-4">
@@ -1517,11 +1392,10 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
           const isWeekend = i === 4 || i === 5; // Fri(4) / Sat(5) — UAE weekend
           const isToday = isSameDay(day, PACK_NOW);
           const dimmed = isWeekend;
-          const committed = committedByDay[i] ?? 0;
           const capacity = capacityByDay[i] ?? 0;
           const onLeave = leaveByDay[i] ?? false;
           const effectiveCapacity = onLeave ? 0 : capacity;
-          const available = Math.max(0, effectiveCapacity - committed);
+          const available = effectiveCapacity;
           const availColor =
             available === 0
               ? "var(--status-friction)"
@@ -1580,23 +1454,6 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
                   {ar ? "إجازة" : "Leave"}
                 </span>
               )}
-
-              {/* Committed */}
-              <div>
-                <span
-                  className="text-[8px] uppercase tracking-[0.06em]"
-                  style={{ color: "var(--text-lo)" }}
-                >
-                  {ar ? "ملتزم" : "Committed"}
-                </span>
-                <p
-                  className="text-[14px] font-semibold tabular leading-none"
-                  style={{ color: "var(--text-hi)" }}
-                  dir="ltr"
-                >
-                  {committed}
-                </p>
-              </div>
 
               {/* Capacity (editable) */}
               <div>
@@ -1683,7 +1540,7 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
               className="text-[9px] uppercase tracking-[0.10em]"
               style={{ color: "var(--text-lo)" }}
             >
-              {ar ? "إجمالي ملتزم" : "Total committed"}
+              {ar ? "في القائمة المفتوحة" : "Open queue"}
             </p>
             <p
               className="text-[20px] font-semibold tabular leading-none mt-1"
@@ -1741,119 +1598,6 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
           </span>
         </div>
       </div>
-
-      {/* 4-week utilization trend + warning */}
-      <div className="rounded-[10px] p-3" style={{ background: "var(--surface-3)" }}>
-        <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            <Activity
-              className="w-3.5 h-3.5"
-              strokeWidth={1.75}
-              style={{ color: "var(--brand-400)" }}
-            />
-            <span
-              className="text-[10px] uppercase tracking-[0.10em] font-medium"
-              style={{ color: "var(--text-lo)" }}
-            >
-              {ar ? "اتجاه الاستخدام (4 أسابيع)" : "Utilization trend (4 weeks)"}
-            </span>
-          </div>
-          <span
-            className="inline-flex items-center gap-1 h-5 px-2 rounded-full text-[10px] font-medium"
-            style={{
-              background: overloaded
-                ? "rgba(217,119,6,0.12)"
-                : hasCapacity
-                  ? "rgba(22,154,165,0.12)"
-                  : "var(--surface-2)",
-              color: overloaded
-                ? "var(--status-watch)"
-                : hasCapacity
-                  ? "var(--brand-400)"
-                  : "var(--text-mid)",
-              border: `1px solid ${
-                overloaded
-                  ? "rgba(217,119,6,0.32)"
-                  : hasCapacity
-                    ? "rgba(22,154,165,0.32)"
-                    : "var(--border)"
-              }`,
-            }}
-          >
-            {overloaded ? (
-              <>
-                <AlertTriangle className="w-2.5 h-2.5" strokeWidth={2} />
-                {ar ? "أنت محمّل" : "You're overloaded"}
-              </>
-            ) : hasCapacity ? (
-              <>
-                <TrendingUp className="w-2.5 h-2.5" strokeWidth={2} />
-                {ar ? "لديك طاقة" : "You have capacity"}
-              </>
-            ) : (
-              <>
-                <Activity className="w-2.5 h-2.5" strokeWidth={2} />
-                {ar ? "مستقر" : "Steady"}
-              </>
-            )}
-          </span>
-        </div>
-        {/* Mini bar chart for 4-week trend */}
-        <div className="flex items-end gap-2 h-12">
-          {utilizationTrend.map((v, i) => {
-            const height = Math.max(6, v);
-            const isThis = i === utilizationTrend.length - 1;
-            return (
-              <div key={i} className="flex-1 flex flex-col items-center gap-0.5">
-                <span
-                  className="text-[8px] tabular"
-                  style={{ color: isThis ? "var(--brand-400)" : "var(--text-lo)" }}
-                  dir="ltr"
-                >
-                  {v}%
-                </span>
-                <div
-                  className="w-full rounded-t transition-all"
-                  style={{
-                    height: `${height}%`,
-                    minHeight: 4,
-                    background:
-                      v > 90
-                        ? "linear-gradient(180deg, var(--status-watch) 0%, var(--status-friction) 100%)"
-                        : isThis
-                          ? "linear-gradient(180deg, var(--brand-400) 0%, var(--brand-500) 100%)"
-                          : "linear-gradient(180deg, var(--surface-3) 0%, var(--surface-2) 100%)",
-                  }}
-                />
-              </div>
-            );
-          })}
-        </div>
-        <div className="flex items-center justify-between mt-1">
-          {["-3w", "-2w", "-1w", "now"].map((lbl, i) => (
-            <span
-              key={lbl}
-              className="text-[8px] tabular flex-1 text-center"
-              style={{ color: i === 3 ? "var(--brand-400)" : "var(--text-lo)" }}
-              dir="ltr"
-            >
-              {lbl}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {/*
-        The daily commitments and the four-week trend are SEEDED from the
-        size of this queue — they are a projection for the demo, not measured
-        history. The capacity per day is the owner's own declaration. Saying
-        so keeps a seeded bar chart from reading as a record.
-      */}
-      <p className="text-[10px] mt-2" style={{ color: "var(--text-lo)" }}>
-        {ar
-          ? "الالتزامات اليومية واتجاه الأسابيع الأربعة مبنية من حجم هذه القائمة — تقدير للعرض، لا سجل مقيس. أما الطاقة لكل يوم فهي تصريحك."
-          : "The daily commitments and the four-week trend are seeded from the size of this queue — a projection for the demo, not measured history. The capacity per day is your own declaration."}
-      </p>
 
       {/* Save button */}
       <button
@@ -2278,6 +2022,34 @@ function NotificationPreferencesPanel({ locale }: { locale: "en" | "ar" }) {
   const [muted, setMuted] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // Load saved preferences (server state) on mount.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/v1/service-owner/prefs", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (cancelled || !j?.data?.notifications) return;
+        const n = j.data.notifications as {
+          prefs?: NotifPrefs;
+          quietEnabled?: boolean;
+          quietFrom?: string;
+          quietTo?: string;
+          muted?: boolean;
+        };
+        if (n.prefs) setPrefs(n.prefs);
+        if (typeof n.quietEnabled === "boolean") setQuietEnabled(n.quietEnabled);
+        if (typeof n.quietFrom === "string") setQuietFrom(n.quietFrom);
+        if (typeof n.quietTo === "string") setQuietTo(n.quietTo);
+        if (typeof n.muted === "boolean") setMuted(n.muted);
+      })
+      .catch(() => {
+        /* offline: keep defaults, unsaved */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const toggleChannel = (catId: string, channel: NotifChannel) => {
     if (muted) return; // muted → no toggles
     setPrefs((prev) => ({
@@ -2286,20 +2058,31 @@ function NotificationPreferencesPanel({ locale }: { locale: "en" | "ar" }) {
     }));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     setSaving(true);
-    setTimeout(() => {
+    try {
+      const res = await fetch("/api/v1/service-owner/prefs", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          notifications: { prefs, quietEnabled, quietFrom, quietTo, muted },
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
+      toast.success(locale === "ar" ? "حُفظت تفضيلات الإشعارات" : "Notification preferences saved", {
+        description:
+          locale === "ar"
+            ? "سنحترم تفضيلاتك — فقط عند الحاجة إليك."
+            : "We'll respect your channels — only when something needs you.",
+      });
+    } catch (e) {
+      toast.error(locale === "ar" ? "تعذّر الحفظ" : "Couldn't save", {
+        description: e instanceof Error ? e.message : undefined,
+      });
+    } finally {
       setSaving(false);
-      toast.success(
-        locale === "ar" ? "حُفظت تفضيلات الإشعارات" : "Notification preferences saved",
-        {
-          description:
-            locale === "ar"
-              ? `سنحترم تفضيلاتك — فقط عند الحاجة إليك. ${simulatedNote(true, { en: "not saved to a system of record", ar: "لم يُحفظ في نظام مرجعي" })}`
-              : `We'll respect your channels — only when something needs you. ${simulatedNote(false, { en: "not saved to a system of record", ar: "لم يُحفظ في نظام مرجعي" })}`,
-        },
-      );
-    }, 480);
+    }
   };
 
   const handleMuteAll = () => {

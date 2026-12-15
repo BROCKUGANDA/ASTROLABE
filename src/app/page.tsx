@@ -1713,7 +1713,6 @@ function CommandPalette({
             </kbd>
             {locale === "ar" ? "اختيار" : "select"}
           </span>
-          <span>ASTROLABE v1.0.0</span>
         </div>
       </motion.div>
     </motion.div>

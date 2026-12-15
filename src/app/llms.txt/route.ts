@@ -1,4 +1,5 @@
 import { SITE_FAQ, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
+import { NOW } from "@/lib/data/pack";
 
 /**
  * `/llms.txt` — the plain-text answer sheet for language models and answer
@@ -22,7 +23,7 @@ function lines(): string[] {
     "",
     "Origin: " + SITE_URL,
     "Source: https://github.com/BROCKUGANDA/ASTROLABE",
-    "Data: synthetic only — 14 fictional employees, frozen at 2024-10-19T13:00Z.",
+    `Data: synthetic only — 14 fictional employees, frozen at ${NOW.toISOString().replace(/\.000Z$/, "Z")}.`,
     "",
     "## What it is",
     "",

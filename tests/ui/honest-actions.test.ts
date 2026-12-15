@@ -94,8 +94,24 @@ describe("the employee's own actions reach a real endpoint", () => {
     expect(serviceOwner).toContain("measures the queue, not the people");
   });
 
-  test("the seeded capacity trend says it is a projection", () => {
-    expect(serviceOwner).toContain("a projection for the demo, not measured history");
+  test("fabricated measurements are deleted, not relabelled", () => {
+    // Pass 1 (world-class programme): the seeded nudge history, the
+    // hash-seeded 7-day trends, the synthesised intake payload and the
+    // PRNG capacity/trend seeds are gone. A label saying "projection" on
+    // invented numbers was not honesty — deletion is.
+    expect(manager).not.toContain("SEED_NUDGE_HISTORY");
+    expect(manager).not.toContain("generateTrend");
+    expect(manager).not.toContain('managerId=MGR-1');
+    expect(manager).not.toContain("13–19 Oct 2024");
+    expect(serviceOwner).not.toContain("buildPayloadView");
+    expect(serviceOwner).not.toContain("mulberry32");
+    expect(serviceOwner).not.toContain("a projection for the demo, not measured history");
+    expect(serviceOwner).toContain("Intake summary");
+  });
+
+  test("the outline and capacity saves reach the server now", () => {
+    expect(manager).toContain("/api/v1/manager/outline");
+    expect(serviceOwner).toContain("/api/v1/service-owner/prefs");
   });
 });
 
