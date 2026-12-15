@@ -66,5 +66,28 @@ export async function register(): Promise<void> {
     }, 60_000);
     schedulerTimer.unref?.();
     logger.info("connector sync scheduler started", { phase: "instrumentation.register" });
+
+    // Retention tick (PRD §15): delete what has outlived its published
+    // window. Opt-in with the worker flag for the same reason as the rest:
+    // tests and CI stay deterministic. Unref'd; each tick is logged when it
+    // actually removes something (purgeExpired audits its own outcome).
+    const { purgeExpired } = await import("./lib/privacy/retention");
+    const purgeTimer = setInterval(
+      () => {
+        try {
+          const purged = purgeExpired();
+          if (purged.pulseComments > 0 || purged.deliveries > 0) {
+            logger.info("retention purge", { ...purged, phase: "retention" });
+          }
+        } catch (err) {
+          logger.error("retention purge failed", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+      6 * 60 * 60 * 1000,
+    );
+    purgeTimer.unref?.();
+    logger.info("retention purge scheduled", { phase: "instrumentation.register" });
   }
 }

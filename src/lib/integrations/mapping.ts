@@ -28,6 +28,7 @@ import {
   type ExternalRef,
   type SystemKind,
 } from "./contracts";
+import { persistRecord } from "@/lib/persistence/durable";
 
 /* ============================================================
    External identifier map
@@ -55,8 +56,13 @@ export interface IdentifierMapSnapshot {
 
 const bindings = new Map<string, IdentifierBinding>();
 
-function key(system: string, externalId: string): string {
-  return `${system}::${externalId}`;
+/**
+ * Bindings are keyed by tenant first. This deployment runs as one tenant
+ * ("default"), but the key shape is what keeps two tenants' identical
+ * external ids from ever resolving to each other's records.
+ */
+function key(tenantId: string, system: string, externalId: string): string {
+  return `${tenantId}:${system}:${externalId}`;
 }
 
 /**
@@ -73,9 +79,11 @@ export function bindExternalId(input: {
   externalId: string;
   sourceOfTruth?: boolean;
   now?: string;
+  tenantId?: string;
 }): { ok: true; binding: IdentifierBinding } | { ok: false; reason: string } {
   const now = input.now ?? new Date().toISOString();
-  const k = key(input.system, input.externalId);
+  const tenantId = input.tenantId ?? "default";
+  const k = key(tenantId, input.system, input.externalId);
   const existing = bindings.get(k);
   if (existing && existing.canonicalId !== input.canonicalId) {
     return {
@@ -98,17 +106,24 @@ export function bindExternalId(input: {
         lastSeenAt: now,
       };
   bindings.set(k, binding);
+  persistRecord("identifier_binding", k, binding);
   return { ok: true, binding };
 }
 
 /** The canonical id an external id resolves to. */
-export function resolveExternalId(system: string, externalId: string): string | null {
-  return bindings.get(key(system, externalId))?.canonicalId ?? null;
+export function resolveExternalId(
+  system: string,
+  externalId: string,
+  tenantId = "default",
+): string | null {
+  return bindings.get(key(tenantId, system, externalId))?.canonicalId ?? null;
 }
 
 /** Every external reference attached to a canonical record. */
-export function externalRefsFor(canonicalId: string): ExternalRef[] {
-  return [...bindings.values()]
+export function externalRefsFor(canonicalId: string, tenantId = "default"): ExternalRef[] {
+  return [...bindings.entries()]
+    .filter(([k]) => k.startsWith(`${tenantId}:`))
+    .map(([, b]) => b)
     .filter((b) => b.canonicalId === canonicalId)
     .map((b) => ({
       system: b.system,
@@ -132,6 +147,17 @@ export function identifierMapSnapshot(): IdentifierMapSnapshot {
 
 export function clearIdentifierMap(): void {
   bindings.clear();
+}
+
+/** Boot restore: replay durable bindings under their tenant-qualified keys. */
+export function restoreIdentifierBindings(
+  rows: { key: string; payload: IdentifierBinding }[],
+): number {
+  for (const row of rows) {
+    if (!row || typeof row.key !== "string" || !row.payload) continue;
+    bindings.set(row.key, row.payload);
+  }
+  return bindings.size;
 }
 
 /* ============================================================

@@ -297,11 +297,18 @@ export interface RecordRequestEventInput {
   note?: string;
 }
 
-/** Append one transition. The only way a lifecycle event comes into being. */
-export function recordRequestEvent(input: RecordRequestEventInput): RequestLifecycleEvent {
+/**
+ * Build one transition event without recording it.
+ *
+ * The transition route persists the request snapshot and this event in one
+ * atomic write before either is visible in memory, so the event has to
+ * exist as a value first. The id is reserved even if the write fails; a gap
+ * in the sequence is harmless, a duplicate id would not be.
+ */
+export function buildRequestEvent(input: RecordRequestEventInput): RequestLifecycleEvent {
   ensureSeeded();
   const at = input.occurredAt ?? new Date().toISOString();
-  const event: RequestLifecycleEvent = {
+  return {
     id: nextId(),
     requestId: input.requestId,
     employeeId: input.employeeId,
@@ -316,6 +323,16 @@ export function recordRequestEvent(input: RecordRequestEventInput): RequestLifec
     ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     note: input.note,
   };
+}
+
+/** Make a built event visible in this process. Called after its durable write. */
+export function appendRequestEvent(event: RequestLifecycleEvent): void {
+  events.push(event);
+}
+
+/** Append one transition. The only way a lifecycle event comes into being. */
+export function recordRequestEvent(input: RecordRequestEventInput): RequestLifecycleEvent {
+  const event = buildRequestEvent(input);
   events.push(event);
   persistRecord("request_event", event.id, event);
   return event;

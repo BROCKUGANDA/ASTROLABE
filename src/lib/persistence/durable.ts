@@ -30,6 +30,10 @@
  */
 
 import { logger } from "@/lib/logger";
+import type { IntakeRecord } from "@/lib/requests/intake";
+import type { ConnectorManifest } from "@/lib/connectors/framework";
+import type { IdentifierBinding } from "@/lib/integrations/mapping";
+import type { ScimGroup, ScimUser } from "@/lib/auth/scim";
 
 export type DurableTable =
   | "audit"
@@ -52,7 +56,14 @@ export type DurableTable =
   | "notification_prefs"
   | "erasure_request"
   | "manager_outline"
-  | "service_prefs";
+  | "service_prefs"
+  | "consent_ledger"
+  | "notification_inbox"
+  | "intake_journal"
+  | "connector_manifest"
+  | "identifier_binding"
+  | "scim_user"
+  | "scim_group";
 
 export interface DurableRow {
   key: string;
@@ -60,10 +71,22 @@ export interface DurableRow {
   createdAt: string;
 }
 
+export interface DurableBatchEntry {
+  table: DurableTable;
+  key: string;
+  payload: unknown;
+}
+
 export interface DurableBackend {
   readonly name: string;
   append(table: DurableTable, key: string, payload: unknown): Promise<void>;
   loadAll(table: DurableTable): Promise<DurableRow[]>;
+  /**
+   * All-or-nothing batch. A backend that can guarantee it (a database
+   * transaction) implements this; callers use persistRecordsAtomic, which
+   * falls back to sequential appends when it is absent.
+   */
+  appendMany?(entries: DurableBatchEntry[]): Promise<void>;
 }
 
 /** In-process backend: the correct default for tests and fresh clones. */
@@ -91,6 +114,10 @@ export class MemoryBackend implements DurableBackend {
     return [...t.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
+  async appendMany(entries: DurableBatchEntry[]): Promise<void> {
+    for (const e of entries) await this.append(e.table, e.key, e.payload);
+  }
+
   clear(): void {
     this.tables.clear();
   }
@@ -108,6 +135,20 @@ export class PrismaBackend implements DurableBackend {
       create: { table, recordKey: key, payload: body },
       update: { payload: body },
     });
+  }
+
+  async appendMany(entries: DurableBatchEntry[]): Promise<void> {
+    if (entries.length === 0) return;
+    const { db } = await import("@/lib/db");
+    await db.$transaction(
+      entries.map((e) =>
+        db.durableRecord.upsert({
+          where: { table_recordKey: { table: e.table, recordKey: e.key } },
+          create: { table: e.table, recordKey: e.key, payload: JSON.stringify(e.payload) },
+          update: { payload: JSON.stringify(e.payload) },
+        }),
+      ),
+    );
   }
 
   async loadAll(table: DurableTable): Promise<DurableRow[]> {
@@ -142,6 +183,15 @@ export function setDurableBackendForTesting(backend: DurableBackend | null): voi
   cachedBackend = null;
 }
 
+/** Clone through JSON so later in-place mutation cannot rewrite what was "written". */
+function clonePayload(payload: unknown): unknown {
+  try {
+    return JSON.parse(JSON.stringify(payload)) as unknown;
+  } catch {
+    return payload;
+  }
+}
+
 /**
  * Write-through a mutation. Fire-and-forget by design: durability must
  * never break or slow the request path, and a failed write is logged at
@@ -149,14 +199,7 @@ export function setDurableBackendForTesting(backend: DurableBackend | null): voi
  */
 export function persistRecord(table: DurableTable, key: string, payload: unknown): void {
   const backend = getDurableBackend();
-  // Clone through JSON so later in-place mutation of the source object
-  // cannot rewrite what was "written".
-  let cloned: unknown;
-  try {
-    cloned = JSON.parse(JSON.stringify(payload)) as unknown;
-  } catch {
-    cloned = payload;
-  }
+  const cloned = clonePayload(payload);
   const write = backend
     .append(table, key, cloned)
     .catch((err: unknown) => {
@@ -170,6 +213,44 @@ export function persistRecord(table: DurableTable, key: string, payload: unknown
       pending.delete(write as Promise<void>);
     });
   pending.add(write as Promise<void>);
+}
+
+/**
+ * Write a set of records as one unit. Returns false when the write failed,
+ * so a caller whose response claims a state change can refuse to claim it.
+ *
+ * With a transactional backend (Prisma) either every row lands or none
+ * does. With a non-transactional one (the in-memory default) the appends
+ * are sequential and a mid-batch failure leaves earlier rows written; that
+ * backend cannot fail in practice, and this limitation is recorded rather
+ * than hidden.
+ */
+export async function persistRecordsAtomic(entries: DurableBatchEntry[]): Promise<boolean> {
+  if (entries.length === 0) return true;
+  const backend = getDurableBackend();
+  const cloned = entries.map((e) => ({ ...e, payload: clonePayload(e.payload) }));
+  const write = (async () => {
+    if (backend.appendMany) {
+      await backend.appendMany(cloned);
+      return;
+    }
+    for (const e of cloned) await backend.append(e.table, e.key, e.payload);
+  })();
+  const tracked = write.catch(() => {
+    /* recorded at the await below */
+  });
+  pending.add(tracked);
+  void tracked.finally(() => pending.delete(tracked));
+  try {
+    await write;
+    return true;
+  } catch (err) {
+    logger.error("durable batch write failed", {
+      tables: cloned.map((e) => e.table).join(","),
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
 }
 
 /** Await every in-flight write-through (tests, shutdown, proof scripts). */
@@ -204,6 +285,13 @@ export interface RehydrateReport {
   erasureRequests: number;
   managerOutlines: number;
   servicePrefs: number;
+  consentLedger: number;
+  notificationInbox: number;
+  intakeJournal: number;
+  connectorManifests: number;
+  identifierBindings: number;
+  scimUsers: number;
+  scimGroups: number;
 }
 
 /**
@@ -235,6 +323,13 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     erasureRowsRaw,
     outlineRowsRaw,
     servicePrefsRowsRaw,
+    consentRowsRaw,
+    inboxRowsRaw,
+    intakeRowsRaw,
+    connectorRowsRaw,
+    bindingRowsRaw,
+    scimUserRowsRaw,
+    scimGroupRowsRaw,
   ] = await Promise.all([
     backend.loadAll("audit"),
     backend.loadAll("event_admitted"),
@@ -257,6 +352,13 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     backend.loadAll("erasure_request"),
     backend.loadAll("manager_outline"),
     backend.loadAll("service_prefs"),
+    backend.loadAll("consent_ledger"),
+    backend.loadAll("notification_inbox"),
+    backend.loadAll("intake_journal"),
+    backend.loadAll("connector_manifest"),
+    backend.loadAll("identifier_binding"),
+    backend.loadAll("scim_user"),
+    backend.loadAll("scim_group"),
   ]);
 
   const auditMod = await import("@/lib/privacy/audit");
@@ -372,12 +474,41 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
 
   const workspacePrefsMod = await import("@/lib/ops/workspace-prefs");
   const workspacePrefsRestored = workspacePrefsMod.restoreWorkspacePrefs({
-    outlines: outlineRowsRaw.map(
-      (r) => r.payload,
-    ) as Parameters<typeof workspacePrefsMod.restoreWorkspacePrefs>[0]["outlines"],
-    servicePrefs: servicePrefsRowsRaw.map(
-      (r) => r.payload,
-    ) as Parameters<typeof workspacePrefsMod.restoreWorkspacePrefs>[0]["servicePrefs"],
+    outlines: outlineRowsRaw.map((r) => r.payload) as Parameters<
+      typeof workspacePrefsMod.restoreWorkspacePrefs
+    >[0]["outlines"],
+    servicePrefs: servicePrefsRowsRaw.map((r) => r.payload) as Parameters<
+      typeof workspacePrefsMod.restoreWorkspacePrefs
+    >[0]["servicePrefs"],
+  });
+
+  // The consent ledger, inbox, intake journal, connector manifests,
+  // identifier bindings and SCIM directory are operational state: a
+  // restart must not forget what was agreed, told, submitted or keyed.
+  const consentLedgerMod = await import("@/lib/privacy/consent-ledger");
+  const consentLedger = consentLedgerMod.restoreConsentLedger(
+    consentRowsRaw.map((r) => r.payload) as Parameters<
+      typeof consentLedgerMod.restoreConsentLedger
+    >[0],
+  );
+
+  const inboxRestore = notificationsMod.restoreInbox(inboxRowsRaw);
+  const intakeJournal = (await import("@/lib/requests/intake")).restoreIntakeJournal(
+    intakeRowsRaw.map((r) => r.payload) as IntakeRecord[],
+  );
+
+  const connectorManifests = (await import("@/lib/connectors/framework")).restoreConnectorManifests(
+    connectorRowsRaw.map((r) => r.payload) as ConnectorManifest[],
+  );
+
+  const identifierBindings = (await import("@/lib/integrations/mapping")).restoreIdentifierBindings(
+    bindingRowsRaw.map((r) => ({ key: r.key, payload: r.payload as IdentifierBinding })),
+  );
+
+  const scimMod = await import("@/lib/auth/scim");
+  const scimRestore = scimMod.restoreScim({
+    users: scimUserRowsRaw.map((r) => r.payload) as ScimUser[],
+    groups: scimGroupRowsRaw.map((r) => r.payload) as ScimGroup[],
   });
 
   const erasureMod = await import("@/lib/privacy/retention");
@@ -410,6 +541,13 @@ export async function rehydrateDurable(): Promise<RehydrateReport> {
     erasureRequests,
     managerOutlines: workspacePrefsRestored.outlines,
     servicePrefs: workspacePrefsRestored.servicePrefs,
+    consentLedger,
+    notificationInbox: inboxRestore.notifications + inboxRestore.deliveries,
+    intakeJournal,
+    connectorManifests,
+    identifierBindings,
+    scimUsers: scimRestore.users,
+    scimGroups: scimRestore.groups,
   };
   logger.info("durable rehydrate complete", { ...report });
   return report;

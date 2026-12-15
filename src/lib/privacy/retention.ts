@@ -18,6 +18,26 @@
  */
 
 import { persistRecord } from "@/lib/persistence/durable";
+import { pulseResponses } from "@/lib/data/pack";
+import { appendAudit } from "@/lib/privacy/audit";
+import { eraseNotificationsFor, pruneDeliveriesBefore } from "@/lib/notifications/store";
+import { eraseIntakeJournal } from "@/lib/requests/intake";
+
+/**
+ * The published retention answer for every record class. The employee
+ * export (/api/v1/me/data) and the erasure policy below both read this map,
+ * so the two can never tell the employee different things about how long a
+ * record is kept.
+ */
+export const RETENTION: Record<string, string> = {
+  employeeRecord: "Duration of employment + 6 years",
+  journeyEvents: "24 months from occurred_at",
+  serviceRequests: "24 months from closed_at",
+  pulseScores: "12 months from created_at",
+  pulseComments: "90 days, or deleted on revocation",
+  consentRecords: "7 years (legal obligation)",
+  auditChain: "7 years (legal obligation)",
+};
 
 export type ErasureOutcome = "erased" | "retained" | "pending";
 
@@ -62,37 +82,37 @@ export const ERASURE_POLICY: {
     recordClass: "pulseScores",
     erasable: false,
     reason: "Held 12 months from creation for the consent-based aggregate.",
-    retainedUntil: "12 months from created_at",
+    retainedUntil: RETENTION.pulseScores,
   },
   {
     recordClass: "journeyEvents",
     erasable: false,
     reason: "Held 24 months from occurrence; they are the journey's own record.",
-    retainedUntil: "24 months from occurred_at",
+    retainedUntil: RETENTION.journeyEvents,
   },
   {
     recordClass: "serviceRequests",
     erasable: false,
     reason: "Held 24 months from closure; an open request is still being worked.",
-    retainedUntil: "24 months from closed_at",
+    retainedUntil: RETENTION.serviceRequests,
   },
   {
     recordClass: "consentRecords",
     erasable: false,
     reason: "Kept 7 years under a legal obligation: the ledger is the proof of what was agreed.",
-    retainedUntil: "7 years",
+    retainedUntil: RETENTION.consentRecords,
   },
   {
     recordClass: "auditChain",
     erasable: false,
     reason: "Kept 7 years under a legal obligation, and an erasure must remain provable.",
-    retainedUntil: "7 years",
+    retainedUntil: RETENTION.auditChain,
   },
   {
     recordClass: "employeeRecord",
     erasable: false,
     reason: "Master data is owned by the HRIS; correction goes through the correction request.",
-    retainedUntil: "Duration of employment + 6 years",
+    retainedUntil: RETENTION.employeeRecord,
   },
 ];
 
@@ -166,10 +186,92 @@ export function listErasureRequests(employeeId?: string): ErasureRequest[] {
     .map((r) => ({ ...r, classes: r.classes.map((c) => ({ ...c })) }));
 }
 
+export interface ErasureExecution {
+  requestId: string;
+  erasedCopies: { pulseComments: number; notifications: number; intakeJournal: number };
+}
+
+/**
+ * Carry out the erasable part of a recorded request: blank the free-text
+ * comments (the same effect a comment-retention revocation has), and remove
+ * the inbox copies and intake payloads for the employee. Every outcome is
+ * written to the audit chain, because an erasure that cannot be proved is
+ * indistinguishable from one that never ran.
+ */
+export function executeErasure(requestId: string): ErasureExecution | null {
+  const request = requests.get(requestId);
+  if (!request) return null;
+
+  const commentsErasable = request.classes.some(
+    (c) => c.recordClass === "pulseComments" && c.outcome === "erased",
+  );
+  let pulseComments = 0;
+  if (commentsErasable) {
+    for (const p of pulseResponses) {
+      if (p.employeeId === request.employeeId && p.commentText) {
+        p.commentText = undefined;
+        pulseComments += 1;
+      }
+    }
+  }
+  const notifications = eraseNotificationsFor(request.employeeId);
+  const intakeJournal = eraseIntakeJournal(request.employeeId);
+
+  appendAudit({
+    actor: request.requestedBy,
+    actorRole: "employee",
+    action: "privacy.erasure_executed",
+    subject: request.employeeId,
+    lawfulBasis: "legal_obligation",
+    purpose: `erasure ${request.id}: comments=${pulseComments} notifications=${notifications} intake=${intakeJournal}`,
+    requestId: request.id,
+  });
+
+  return { requestId: request.id, erasedCopies: { pulseComments, notifications, intakeJournal } };
+}
+
+export interface PurgeReport {
+  pulseComments: number;
+  deliveries: number;
+}
+
+/**
+ * The retention tick: delete what has outlived its published window.
+ * Free-text pulse comments go after 90 days; delivery records after 90
+ * days. Retained classes (audit chain, consent ledger) are never touched.
+ */
+export function purgeExpired(now: Date = new Date()): PurgeReport {
+  const cutoff = now.getTime() - 90 * 24 * 3600 * 1000;
+  let pulseComments = 0;
+  for (const p of pulseResponses) {
+    if (p.commentText && new Date(p.createdAt).getTime() < cutoff) {
+      p.commentText = undefined;
+      pulseComments += 1;
+    }
+  }
+  const deliveries = pruneDeliveriesBefore(cutoff);
+  if (pulseComments > 0 || deliveries > 0) {
+    appendAudit({
+      actor: "retention-worker",
+      actorRole: "system",
+      action: "privacy.retention_purge",
+      subject: "retention",
+      lawfulBasis: "legal_obligation",
+      purpose: `purged comments=${pulseComments} deliveries=${deliveries}`,
+    });
+  }
+  return { pulseComments, deliveries };
+}
+
 export function restoreErasureRequests(rows: ErasureRequest[]): number {
   requests.clear();
   for (const row of rows) requests.set(row.id, row);
-  sequence = Math.max(sequence, rows.length);
+  // High-water mark from the ids, not the row count: ER-0007 can be the
+  // only row left after older requests were removed.
+  for (const row of rows) {
+    const n = Number(/^ER-(\d+)$/.exec(row.id)?.[1] ?? 0);
+    if (Number.isFinite(n) && n > sequence) sequence = n;
+  }
   return requests.size;
 }
 

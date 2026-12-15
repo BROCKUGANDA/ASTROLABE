@@ -30,6 +30,7 @@ import { timingSafeEqual } from "node:crypto";
 import { resolveSecret } from "@/lib/integrations/secrets";
 import { revokeSessionsFor } from "@/lib/privacy/session-store";
 import { appendAudit, type ActorRole } from "@/lib/privacy/audit";
+import { persistRecord } from "@/lib/persistence/durable";
 
 export const SCIM_AUTH_SECRET_REF = "ASTROLABE_SCIM_TOKEN";
 
@@ -96,6 +97,7 @@ export function createUser(input: ScimUserInput, now: Date = new Date()): ScimUs
     if (existing.active) throw new Error("user_already_exists");
     existing.active = true;
     existing.updatedAt = at;
+    persistRecord("scim_user", existing.id, existing);
     return { ...existing };
   }
   userSeq += 1;
@@ -109,6 +111,7 @@ export function createUser(input: ScimUserInput, now: Date = new Date()): ScimUs
     updatedAt: at,
   };
   users.set(user.id, user);
+  persistRecord("scim_user", user.id, user);
   return { ...user };
 }
 
@@ -141,6 +144,7 @@ export function setUserActive(
   user.active = active;
   user.updatedAt = now.toISOString();
   if (!active) revokeSessionsFor(user.userName);
+  persistRecord("scim_user", user.id, user);
   return { user: { ...user }, sessionsRevoked: !active };
 }
 
@@ -175,6 +179,7 @@ export function createGroup(
     updatedAt: at,
   };
   groups.set(group.id, group);
+  persistRecord("scim_group", group.id, group);
   return { ...group, members: [...group.members], roles: [...group.roles] };
 }
 
@@ -183,6 +188,7 @@ export function setGroupMembers(id: string, members: string[], now: Date = new D
   if (!group) throw new Error("group_not_found");
   group.members = [...new Set(members)];
   group.updatedAt = now.toISOString();
+  persistRecord("scim_group", group.id, group);
   return { ...group, members: [...group.members], roles: [...group.roles] };
 }
 
@@ -248,6 +254,28 @@ export function scimAudit(action: string, subject: string, purpose = "provisioni
     lawfulBasis: "legitimate_interests",
     purpose,
   });
+}
+
+/** Boot restore from the durable journal. */
+export function restoreScim(input: { users: ScimUser[]; groups: ScimGroup[] }): {
+  users: number;
+  groups: number;
+} {
+  for (const u of input.users) {
+    if (u && typeof u.id === "string") users.set(u.id, u);
+  }
+  for (const g of input.groups) {
+    if (g && typeof g.id === "string") groups.set(g.id, g);
+  }
+  const maxSeq = (ids: string[], re: RegExp): number =>
+    ids.reduce((max, id) => {
+      const m = re.exec(id);
+      const n = m ? Number(m[1]) : 0;
+      return Number.isFinite(n) && n > max ? n : max;
+    }, 0);
+  userSeq = Math.max(userSeq, maxSeq([...users.keys()], /^scim-u-(\d+)$/));
+  groupSeq = Math.max(groupSeq, maxSeq([...groups.keys()], /^scim-g-(\d+)$/));
+  return { users: users.size, groups: groups.size };
 }
 
 export function clearScimForTesting(): void {

@@ -25,10 +25,11 @@ import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { serviceRequests, type ServiceRequest, type ReturnQuestion } from "@/lib/data/pack";
 import { canTransition } from "@/lib/actions/actions";
-import { persistRequest } from "@/lib/requests/ledger";
+import { persistRecordsAtomic } from "@/lib/persistence/durable";
 import {
+  appendRequestEvent,
+  buildRequestEvent,
   findTransitionByIdempotencyKey,
-  recordRequestEvent,
   type RequestLifecycleKind,
 } from "@/lib/requests/lifecycle";
 import { guard } from "@/lib/privacy/guard";
@@ -189,6 +190,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     request.returnQuestion = undefined;
   }
 
+  // Snapshot the mutable fields so a failed durable write can be rolled back:
+  // a response that says "nothing was applied" must be true in memory too.
+  const before = {
+    status: request.status,
+    reassignCount: request.reassignCount,
+    returnCount: request.returnCount,
+    returnQuestion: request.returnQuestion ? { ...request.returnQuestion } : undefined,
+  };
+
   // Mutate in place. The in-place shape is the documented contract with the
   // rest of the app; the ledger persists the snapshot for restarts.
   request.status = to as ServiceRequest["status"];
@@ -201,26 +211,46 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (to === "reassigned") request.reassignCount += 1;
     if (to === "returned") request.returnCount += 1;
   }
-  persistRequest(request);
 
   // The lifecycle log is the request's history (flagship directive §6/§8).
   // It is written here and only here, next to the status change it explains,
   // so acknowledgement and resolution latency can be measured instead of
   // declared unmeasurable. A replay (from === to) writes nothing.
-  if (from !== to) {
-    recordRequestEvent({
-      requestId: request.id,
-      employeeId: request.employeeId,
-      ownerGroup: request.ownerGroup,
-      kind: to as RequestLifecycleKind,
-      fromStatus: from,
-      actorId: auth.session.sub,
-      actorLabel: auth.session.name ?? auth.session.sub,
-      idempotencyKey,
-      note:
-        to === "returned" && request.returnQuestion ? request.returnQuestion.question : undefined,
+  const event =
+    from !== to
+      ? buildRequestEvent({
+          requestId: request.id,
+          employeeId: request.employeeId,
+          ownerGroup: request.ownerGroup,
+          kind: to as RequestLifecycleKind,
+          fromStatus: from,
+          actorId: auth.session.sub,
+          actorLabel: auth.session.name ?? auth.session.sub,
+          idempotencyKey,
+          note:
+            to === "returned" && request.returnQuestion
+              ? request.returnQuestion.question
+              : undefined,
+        })
+      : null;
+
+  // The request snapshot and the event that explains it land together, or
+  // not at all. Only after the write succeeds do we make it visible.
+  const persisted = await persistRecordsAtomic([
+    { table: "request", key: request.id, payload: request },
+    ...(event ? [{ table: "request_event" as const, key: event.id, payload: event }] : []),
+  ]);
+  if (!persisted) {
+    request.status = before.status;
+    request.reassignCount = before.reassignCount;
+    request.returnCount = before.returnCount;
+    request.returnQuestion = before.returnQuestion;
+    return error("E_UNAVAILABLE", "The change could not be stored; nothing was applied.", 503, {
+      hint: "Retry with the same idempotency key.",
+      retryable: true,
     });
   }
+  if (event) appendRequestEvent(event);
 
   appendAudit({
     actor: auth.session.sub,

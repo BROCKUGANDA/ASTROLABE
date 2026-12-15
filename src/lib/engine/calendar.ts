@@ -13,6 +13,7 @@
  */
 
 import type { Employee } from "../data/pack";
+import { logger } from "@/lib/logger";
 
 export interface WorkingCalendar {
   /** 0 = Sunday. The UAE government weekend is Friday/Saturday. */
@@ -62,6 +63,19 @@ const UAE_HOLIDAYS = [
   "2025-12-01",
   "2025-12-02",
   "2025-12-03",
+  "2026-01-01",
+  // The 2026 movable feasts are provisional estimates until Workplace
+  // Operations confirms them on announcement (PRD §3-060 owns this list).
+  "2026-03-20",
+  "2026-03-21",
+  "2026-03-22",
+  "2026-05-26",
+  "2026-05-27",
+  "2026-06-16",
+  "2026-08-25",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
 ];
 
 export const CALENDARS: Record<string, WorkingCalendar> = {
@@ -74,8 +88,19 @@ export const CALENDARS: Record<string, WorkingCalendar> = {
 const MINUTE = 60 * 1000;
 const DAY_MS = 86400000;
 
+const warnedLocations = new Set<string>();
+
 export function calendarFor(location: string): WorkingCalendar {
-  return CALENDARS[location] ?? CALENDARS.DXB;
+  const known = CALENDARS[location];
+  if (known) return known;
+  // The DXB fallback is deliberate (an unknown site must still get an SLA
+  // clock), but it must not be silent: a wrong calendar quietly miscalculates
+  // every deadline for that site. Logged once per location.
+  if (!warnedLocations.has(location)) {
+    warnedLocations.add(location);
+    logger.warn("unknown location for working calendar; using DXB", { location });
+  }
+  return CALENDARS.DXB;
 }
 
 function roundMinutes(ms: number): number {

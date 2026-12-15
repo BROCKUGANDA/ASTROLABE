@@ -31,6 +31,7 @@ import { resolveAsOf } from "@/lib/engine/clock";
 import type { IntakeSchema } from "@/lib/actions/actions";
 import { resolveOwnerFromDirectory, type OwnerResolution } from "./directory";
 import { persistRequest } from "./ledger";
+import { persistRecord } from "@/lib/persistence/durable";
 import { recordRequestEvent } from "./lifecycle";
 
 /** PRD §12 — a repeat of the same intent inside one day is a duplicate. */
@@ -165,6 +166,32 @@ const intakeJournal = new Map<string, IntakeRecord>();
 
 export function intakeRecordFor(requestId: string): IntakeRecord | null {
   return intakeJournal.get(requestId) ?? null;
+}
+
+/**
+ * Boot restore: the journal is what the employee previewed before
+ * submitting, so it must survive a restart alongside the request itself.
+ */
+export function restoreIntakeJournal(rows: IntakeRecord[]): number {
+  for (const row of rows) {
+    if (row && typeof row.requestId === "string") intakeJournal.set(row.requestId, row);
+  }
+  return intakeJournal.size;
+}
+
+/** Drop one employee's journal payloads (erasure). Returns rows removed. */
+export function eraseIntakeJournal(employeeId: string): number {
+  let removed = 0;
+  for (const [id, row] of intakeJournal) {
+    if (row.employeeId === employeeId) {
+      intakeJournal.delete(id);
+      // Overwrite the durable copy with a tombstone; a restart must not
+      // resurrect a payload the employee asked to erase.
+      persistRecord("intake_journal", id, null);
+      removed += 1;
+    }
+  }
+  return removed;
 }
 
 /* ------------------------------------------------------------------
@@ -368,6 +395,7 @@ export function commitIntake(assessment: IntakeAssessment): CommitResult {
     ownerPath: resolution.path,
   };
   intakeJournal.set(id, record);
+  persistRecord("intake_journal", id, record);
 
   return { request, record };
 }

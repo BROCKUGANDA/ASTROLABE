@@ -10,6 +10,7 @@ import { consentRecords, employees, pulseResponses, type ConsentRecord } from "@
 import { assess, engineNow, resolveAsOf } from "@/lib/engine/engine";
 import { guard } from "@/lib/privacy/guard";
 import { appendAudit } from "@/lib/privacy/audit";
+import { appendConsentRecord } from "@/lib/privacy/consent-ledger";
 import { RATE_LIMITS } from "@/lib/rate-limit";
 import { enforceRateLimit } from "@/lib/api/rate-limit";
 
@@ -119,7 +120,8 @@ export async function POST(req: NextRequest) {
   };
 
   // Append-only: a revocation is a new row, never an edit of the grant.
-  consentRecords.push(newRecord);
+  // The ledger mirrors each row durably so it survives a restart.
+  appendConsentRecord(newRecord);
   appendAudit({
     actor: employeeId,
     actorRole: "employee",

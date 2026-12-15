@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   MemoryBackend,
   flushDurable,
+  persistRecordsAtomic,
   rehydrateDurable,
   setDurableBackendForTesting,
 } from "../../src/lib/persistence/durable";
@@ -358,5 +359,55 @@ describe("durable write-through + boot rehydrate (simulated restart)", () => {
     });
     await flushDurable();
     expect(auditCount()).toBe(1);
+  });
+
+  test("connector state, SCIM directory and identifier bindings survive a restart", async () => {
+    const framework = await import("../../src/lib/connectors/framework");
+    const scim = await import("../../src/lib/auth/scim");
+    const mapping = await import("../../src/lib/integrations/mapping");
+
+    framework.suspendConnector("hris-primary");
+    const user = scim.createUser({ userName: "dur-user@emirates.test" });
+    mapping.bindExternalId({ canonicalId: "E-1042", system: "hris", externalId: "EMP-DUR-1" });
+    await flushDurable();
+    const suspendedRow = (await shared.loadAll("connector_manifest")).find(
+      (r) => r.key === "hris-primary",
+    );
+
+    // Simulated restart: durable rows stay, module memory does not. The
+    // connector is flipped back to active in memory (and therefore in the
+    // journal) first, then the journal is put back to the snapshot a real
+    // restart would have read.
+    framework.resumeConnector("hris-primary");
+    expect(framework.connectorManifest("hris-primary")?.state).toBe("active");
+    await shared.append("connector_manifest", "hris-primary", suspendedRow?.payload);
+    scim.clearScimForTesting();
+    mapping.clearIdentifierMap();
+    expect(scim.userById(user.id)).toBeNull();
+
+    const report = await rehydrateDurable();
+    expect(report.connectorManifests).toBeGreaterThan(0);
+    expect(framework.connectorManifest("hris-primary")?.state).toBe("suspended");
+    expect(scim.userById(user.id)?.userName).toBe("dur-user@emirates.test");
+    expect(mapping.resolveExternalId("hris", "EMP-DUR-1")).toBe("E-1042");
+
+    framework.resumeConnector("hris-primary");
+  });
+
+  test("an atomic batch reports failure and writes nothing when the backend refuses", async () => {
+    class RefusingBackend extends MemoryBackend {
+      override async appendMany(): Promise<void> {
+        throw new Error("backend refused");
+      }
+    }
+    const refusing = new RefusingBackend();
+    setDurableBackendForTesting(refusing);
+    const ok = await persistRecordsAtomic([
+      { table: "scim_user", key: "atomic-1", payload: { id: "atomic-1" } },
+      { table: "request_event", key: "atomic-2", payload: { id: "atomic-2" } },
+    ]);
+    expect(ok).toBe(false);
+    expect(await refusing.loadAll("scim_user")).toEqual([]);
+    expect(await refusing.loadAll("request_event")).toEqual([]);
   });
 });

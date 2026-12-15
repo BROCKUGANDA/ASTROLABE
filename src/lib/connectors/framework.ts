@@ -44,6 +44,7 @@ import type { Classification } from "@/lib/integrations/contracts";
 import { FIELD_OWNERSHIP } from "@/lib/integrations/contracts";
 import { mapToCanonical, readPath, type ConnectorMapping } from "@/lib/integrations/mapping";
 import { hasSecret } from "@/lib/integrations/secrets";
+import { persistRecord } from "@/lib/persistence/durable";
 
 export type ConnectorKind =
   | "hris"
@@ -289,6 +290,36 @@ export function registerConnector(
     mapping: manifest?.mapping ?? existing?.mapping ?? null,
     classification: manifest?.classification ?? existing?.classification ?? "internal",
   });
+  persistConnectorManifest(connector.id);
+}
+
+/**
+ * Mirror one manifest through the durable seam. Called on registration,
+ * lifecycle changes, config updates and cursor advances: a connector's
+ * state is operational data, and a restart must not silently revive a
+ * suspended connector or rewind its sync cursor.
+ */
+export function persistConnectorManifest(id: string): void {
+  const manifest = manifests.get(id);
+  if (manifest) persistRecord("connector_manifest", id, manifest);
+}
+
+/**
+ * Boot restore: apply durable manifests onto the connectors the code
+ * registered at import time. A row for an id with no code connector is
+ * kept in storage but not applied (the adapter was removed).
+ */
+export function restoreConnectorManifests(rows: ConnectorManifest[]): number {
+  let applied = 0;
+  for (const row of rows) {
+    if (!row || typeof row.id !== "string" || !connectors.has(row.id)) continue;
+    manifests.set(row.id, {
+      ...row,
+      limits: { ...DEFAULT_LIMITS, ...(row.limits ?? {}) },
+    });
+    applied += 1;
+  }
+  return applied;
 }
 
 /* ────────────────────────────────────────────
@@ -324,6 +355,7 @@ export function setConnectorState(id: string, state: ConnectorState): LifecycleO
     };
   }
   manifest.state = state;
+  persistConnectorManifest(id);
   return { ok: true, manifest };
 }
 
@@ -393,6 +425,7 @@ export function updateConnectorConfig(
   const manifest = manifests.get(id);
   if (!manifest) return { ok: false, issues: validation.issues, manifest: null };
   manifest.config = { ...manifest.config, ...config };
+  persistConnectorManifest(id);
   return { ok: true, issues: [], manifest };
 }
 
@@ -740,6 +773,7 @@ export function setConnectorCursor(id: string, cursor: string): boolean {
   const manifest = manifests.get(id);
   if (!manifest) return false;
   manifest.sync.cursor = cursor;
+  persistConnectorManifest(manifest.id);
   return true;
 }
 

@@ -16,6 +16,7 @@ import {
   NOW,
 } from "@/lib/data/pack";
 import { guard, pulseGuard, purposeHeader } from "@/lib/privacy/guard";
+import { RETENTION } from "@/lib/privacy/retention";
 import { verifyChain, viewLogFor } from "@/lib/privacy/audit";
 import { PERFORMANCE_USE } from "@/lib/privacy/access";
 
@@ -25,15 +26,6 @@ export const dynamic = "force-dynamic";
  * Retention per record class (PRD §15). Stated here so the employee sees the
  * same numbers the retention job is written against, not a policy PDF.
  */
-const RETENTION: Record<string, string> = {
-  employeeRecord: "Duration of employment + 6 years",
-  journeyEvents: "24 months from occurred_at",
-  serviceRequests: "24 months from closed_at",
-  pulseScores: "12 months from created_at",
-  pulseComments: "90 days, or deleted on revocation",
-  consentRecords: "7 years (legal obligation)",
-  auditChain: "7 years (legal obligation)",
-};
 
 export async function GET(req: NextRequest) {
   const start = Date.now();

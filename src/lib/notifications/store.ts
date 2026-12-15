@@ -328,6 +328,7 @@ function recordDelivery(
   };
   deliveryRecords.push(record);
   if (deliveryRecords.length > DELIVERY_LOG_LIMIT) deliveryRecords.shift();
+  persistRecord("notification_inbox", `delivery:${record.id}`, record);
   return record;
 }
 
@@ -418,6 +419,7 @@ function emitNotification(input: NewNotification, atIso: string): Notification {
     category: input.category,
   };
   emitted.push(notification);
+  persistRecord("notification_inbox", notification.id, notification);
   return notification;
 }
 
@@ -533,10 +535,16 @@ export function setKillSwitch(enabled: boolean): void {
   killSwitchEnabled = enabled;
 }
 
+function persistMutation(id: string): void {
+  const mutation = mutations.get(id);
+  if (mutation) persistRecord("notification_inbox", `mutation:${id}`, mutation);
+}
+
 export function markRead(id: string): string {
   const at = NOW.toISOString();
   const cur = mutations.get(id) ?? {};
   mutations.set(id, { ...cur, readAt: at });
+  persistMutation(id);
   return at;
 }
 
@@ -545,6 +553,7 @@ export function snooze(id: string, hours: number): string {
   const snoozedUntil = new Date(NOW.getTime() + hours * 3600 * 1000).toISOString();
   const cur = mutations.get(id) ?? {};
   mutations.set(id, { ...cur, snoozedUntil });
+  persistMutation(id);
   return at;
 }
 
@@ -552,5 +561,91 @@ export function archive(id: string): string {
   const at = NOW.toISOString();
   const cur = mutations.get(id) ?? {};
   mutations.set(id, { ...cur, archivedAt: at });
+  persistMutation(id);
   return at;
+}
+
+/**
+ * Erase one employee's inbox copies and delivery records (erasure request).
+ * Durable rows are overwritten with a null tombstone rather than left in
+ * place: an erasure that only clears memory is not an erasure.
+ */
+export function eraseNotificationsFor(employeeId: string): number {
+  let removed = 0;
+  for (let i = emitted.length - 1; i >= 0; i--) {
+    if (emitted[i].employeeId !== employeeId) continue;
+    persistRecord("notification_inbox", emitted[i].id, null);
+    emitted.splice(i, 1);
+    removed += 1;
+  }
+  for (let i = deliveryRecords.length - 1; i >= 0; i--) {
+    if (deliveryRecords[i].employeeId !== employeeId) continue;
+    persistRecord("notification_inbox", `delivery:${deliveryRecords[i].id}`, null);
+    deliveryRecords.splice(i, 1);
+  }
+  pendingDigest.delete(employeeId);
+  return removed;
+}
+
+/** Retention purge: drop delivery records older than the cutoff. */
+export function pruneDeliveriesBefore(cutoffMs: number): number {
+  let removed = 0;
+  for (let i = deliveryRecords.length - 1; i >= 0; i--) {
+    if (new Date(deliveryRecords[i].at).getTime() >= cutoffMs) continue;
+    persistRecord("notification_inbox", `delivery:${deliveryRecords[i].id}`, null);
+    deliveryRecords.splice(i, 1);
+    removed += 1;
+  }
+  return removed;
+}
+
+/**
+ * Boot restore of the inbox side: emitted notifications, delivery records
+ * and read/snooze/archive mutations. The pack's BASE_NOTIFICATIONS are the
+ * seed and are not replayed here.
+ */
+export function restoreInbox(rows: { key: string; payload: unknown }[]): {
+  notifications: number;
+  deliveries: number;
+  mutations: number;
+} {
+  let notifications = 0;
+  let deliveries = 0;
+  let mutationsRestored = 0;
+  for (const row of rows) {
+    // A null payload is a tombstone: the record was erased, and the durable
+    // row is kept only as the proof that its key was overwritten.
+    if (row.payload === null || row.payload === undefined) continue;
+    if (row.key.startsWith("delivery:")) {
+      deliveryRecords.push(row.payload as DeliveryRecord);
+      deliveries += 1;
+    } else if (row.key.startsWith("mutation:")) {
+      mutations.set(row.key.slice("mutation:".length), row.payload as Mutation);
+      mutationsRestored += 1;
+    } else {
+      emitted.push(row.payload as Notification);
+      notifications += 1;
+    }
+  }
+  const maxSeq = (ids: string[], prefix: RegExp): number =>
+    ids.reduce((max, id) => {
+      const m = prefix.exec(id);
+      const n = m ? Number(m[1]) : 0;
+      return Number.isFinite(n) && n > max ? n : max;
+    }, 0);
+  emittedSeq = Math.max(
+    emittedSeq,
+    maxSeq(
+      emitted.map((n) => n.id),
+      /-(\d+)$/,
+    ),
+  );
+  deliverySeq = Math.max(
+    deliverySeq,
+    maxSeq(
+      deliveryRecords.map((r) => r.id),
+      /-(\d+)$/,
+    ),
+  );
+  return { notifications, deliveries, mutations: mutationsRestored };
 }

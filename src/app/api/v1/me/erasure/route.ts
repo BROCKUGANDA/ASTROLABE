@@ -15,7 +15,7 @@ import { success, error } from "@/lib/api/envelope";
 import { guard } from "@/lib/privacy/guard";
 import { appendAudit } from "@/lib/privacy/audit";
 import { serviceRequests } from "@/lib/data/pack";
-import { createErasureRequest, listErasureRequests } from "@/lib/privacy/retention";
+import { createErasureRequest, executeErasure, listErasureRequests } from "@/lib/privacy/retention";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -63,5 +63,8 @@ export async function POST(req: NextRequest) {
     requestId: request.id,
   });
 
-  return success(request);
+  // Recorded is not erased: carry out the erasable part now and report it.
+  const execution = executeErasure(request.id);
+
+  return success({ ...request, execution });
 }

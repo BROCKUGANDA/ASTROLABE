@@ -246,7 +246,13 @@ export interface SubscriptionRestoreReport {
 export function restoreSubscriptions(rows: Subscription[]): SubscriptionRestoreReport {
   subscriptions.clear();
   for (const sub of rows) subscriptions.set(sub.id, copy(sub));
-  sequence = Math.max(sequence, rows.length);
+  // The next id must never collide with a restored one. Row COUNT is not
+  // the high-water mark: a deleted subscription leaves a gap, and
+  // WH-0004 can exist with three rows.
+  for (const sub of rows) {
+    const n = Number(/^WH-(\d+)$/.exec(sub.id)?.[1] ?? 0);
+    if (Number.isFinite(n) && n > sequence) sequence = n;
+  }
   return { subscriptions: subscriptions.size };
 }
 
