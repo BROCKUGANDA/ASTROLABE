@@ -346,7 +346,7 @@ export function composeExtractive(
   // Fallback removed: if no sentence shared a token with the question, we
   // abstain upstream rather than quote an unrelated sentence.
 
-  const citations: Citation[] = picked.map((p, i) => ({
+  const citations: Citation[] = picked.map((p) => ({
     docSlug: p.chunk.docSlug,
     title: locale === "ar" ? p.chunk.titleAr : p.chunk.title,
     section: p.chunk.section,
@@ -379,10 +379,11 @@ export function composeExtractive(
 /* ============================================================
    GROUNDING VALIDATOR
    ============================================================ */
-export function validateGrounding(
-  markdown: string,
-  citations: Citation[],
-): { score: number; passed: boolean; droppedClaims: number } {
+export function validateGrounding(markdown: string): {
+  score: number;
+  passed: boolean;
+  droppedClaims: number;
+} {
   // For prototype: grounding score = (cited claims / total claims)
   // Normative claim = sentence containing numbers, durations, amounts, eligibility
   // Footnote lines (starting with [^) are NOT counted as claims — they ARE the citations
@@ -630,7 +631,7 @@ export function answer(question: string, locale: Locale = "en"): PolicyAnswer {
     };
   }
 
-  const grounding = validateGrounding(composed.markdown, composed.citations);
+  const grounding = validateGrounding(composed.markdown);
 
   if (grounding.score < 0.95) {
     return {

@@ -20,7 +20,6 @@ import {
   clearRequestEventsForTesting,
   recordRequestEvent,
   requestTimeline,
-  resolutionSamples,
   resolveLatency,
   statusAgreesWithLedger,
   unacknowledgedRequestIds,

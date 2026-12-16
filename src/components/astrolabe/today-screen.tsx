@@ -133,16 +133,6 @@ interface ApiEnvelope<T> {
 
 /* ---------- Display helpers ---------- */
 
-const OWNER_GROUP_LABEL: Record<string, { en: string; ar: string }> = {
-  HR: { en: "the HR team", ar: "فريق الموارد البشرية" },
-  IT: { en: "the IT team", ar: "فريق تقنية المعلومات" },
-  Learning: { en: "the Learning team", ar: "فريق التعلم" },
-  Facilities: { en: "the Facilities team", ar: "فريق المرافق" },
-  Mobility: { en: "the Mobility team", ar: "فريق التنقل" },
-  Payroll: { en: "the Payroll team", ar: "فريق الرواتب" },
-  Immigration: { en: "the Immigration team", ar: "فريق الهجرة" },
-};
-
 function namedOwnerForGroup(
   group: string,
 ): { name: string; nameAr?: string; role: string; group: string } | null {
@@ -189,18 +179,6 @@ function lateCopy(step: Step, locale: "en" | "ar"): string {
     return locale === "ar" ? "محظور بانتظار خطوات أخرى" : "Held up — waiting on another step";
   }
   return "";
-}
-
-function ownerLine(step: Step, locale: "en" | "ar"): string {
-  const grp = OWNER_GROUP_LABEL[step.ownerGroup];
-  const named = namedOwnerForGroup(step.ownerGroup);
-  if (!grp) return step.ownerGroup;
-  if (named) {
-    return locale === "ar" && named.nameAr
-      ? `مع ${named.nameAr} في ${grp.ar}`
-      : `with ${named.name} in ${grp.en}`;
-  }
-  return locale === "ar" ? `مع ${grp.ar}` : `with ${grp.en}`;
 }
 
 function upcomingTargetCopy(step: Step, locale: "en" | "ar"): string {
@@ -1185,14 +1163,12 @@ function ComingUp({ data }: { data: JourneyMeData }) {
 /* ---------- Pulse card (consent-gated) ---------- */
 
 function PulseCard({
-  employeeId,
   stage,
   pulseGranted,
   onGrantConsent,
   onSubmit,
   locale,
 }: {
-  employeeId: string;
   stage: string;
   pulseGranted: boolean;
   onGrantConsent: () => Promise<void>;
@@ -1602,7 +1578,6 @@ export function TodayScreen() {
             <MobilityEmployeePanel employeeId={employeeId} compact />
 
             <PulseCard
-              employeeId={employeeId}
               stage={data.stage}
               pulseGranted={pulseGranted}
               onGrantConsent={handleGrantConsent}

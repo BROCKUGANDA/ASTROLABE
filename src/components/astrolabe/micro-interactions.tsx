@@ -85,6 +85,7 @@ export function PressScale({
         display: "inline-flex",
         transition,
         willChange: enabled ? "transform" : undefined,
+        ...style,
       }}
     >
       {children}

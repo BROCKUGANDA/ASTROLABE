@@ -20,7 +20,6 @@ import {
   ChevronRight,
   AlertTriangle,
   RotateCcw,
-  Clock,
   Hand,
   Send,
   Edit3,
@@ -29,9 +28,7 @@ import {
   Lock,
   CheckCircle2,
   ArrowLeft,
-  Info,
   Hourglass,
-  Filter,
   RefreshCw,
   Mail,
   Activity,
@@ -42,12 +39,7 @@ import {
   Gavel,
 } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
-import {
-  BandChip,
-  SignalBadge,
-  StatusChip,
-  type Band as BandT,
-} from "@/components/astrolabe/widgets";
+import { BandChip, SignalBadge, type Band as BandT } from "@/components/astrolabe/widgets";
 import { HrbpDigestModal } from "@/components/astrolabe/hrbp-digest-modal";
 import { MobilityWorkbench } from "@/components/astrolabe/mobility-workbench";
 import { Tilt3D, NumberTicker, RevealOnScroll } from "@/components/astrolabe/micro-interactions";
@@ -76,14 +68,6 @@ import { cn } from "@/lib/utils";
 import { hrbps as ALL_HRBPS } from "@/lib/data/pack";
 
 /* ---------- Types ---------- */
-
-type Purpose =
-  | "journey_assistance"
-  | "pulse_capture"
-  | "share_pulse_summary"
-  | "comment_retention"
-  | "aggregate_analytics"
-  | "manager_visibility";
 
 interface QueueItem {
   employeeId: string;
@@ -376,7 +360,6 @@ function QueueView({ onOpenPacket }: { onOpenPacket: (employeeId: string) => voi
             reasons: notification?.reasons ?? [],
           },
         }));
-        const who = json.data?.claimedByName ?? "You";
         if (notification?.status === "delivered") {
           toast.success(locale === "ar" ? "تولّيت الحالة" : "Case claimed", {
             description: `${item.employeeName} · ${item.employeeId} · ${

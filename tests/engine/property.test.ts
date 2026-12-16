@@ -36,10 +36,6 @@ function seededShuffle<T>(items: T[], seed: number): T[] {
   return out;
 }
 
-function canonical(value: unknown): string {
-  return JSON.stringify(value);
-}
-
 describe("replay and leakage", () => {
   test("an assessment at T is invariant to events after T", () => {
     for (const employee of employees) {

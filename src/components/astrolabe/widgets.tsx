@@ -69,7 +69,6 @@ export function BandChip({
   size?: "sm" | "md" | "lg";
 }) {
   const cfg = BAND_CONFIG[band];
-  const Icon = cfg.icon;
   const label = locale === "ar" ? cfg.labelAr : cfg.label;
   const sizes = {
     sm: "h-6 px-2.5 text-[11px] gap-1.5",
@@ -267,6 +266,7 @@ export function CitationChip({
       href={`/api/v1/policies/${citation.docSlug}`}
       target="_blank"
       rel="noopener noreferrer"
+      dir={locale === "ar" ? "rtl" : "ltr"}
       className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[11px] font-medium hover:translate-y-[-2px] transition-transform ast-focus"
       style={{
         color: "var(--brand-400)",

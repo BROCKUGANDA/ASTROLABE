@@ -195,13 +195,14 @@ export function NotificationsBell() {
         setOpen(false);
       }
     };
+    const bell = bellRef.current;
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
       // Return to the bell by name. `document.activeElement` would be the
       // obvious source, but clicking a <button> does not focus it in every
       // engine, so the reader would land back at the top of the document.
-      bellRef.current?.focus();
+      bell?.focus();
     };
   }, [open]);
 
@@ -246,7 +247,7 @@ export function NotificationsBell() {
   }, [open, fetchNotifications]);
 
   /* ---------- derived ---------- */
-  const items = data?.items ?? [];
+  const items = useMemo(() => data?.items ?? [], [data]);
   const unreadCount = useMemo(
     () => items.filter((n) => !n.readAt && !n.archivedAt).length,
     [items],
@@ -293,7 +294,7 @@ export function NotificationsBell() {
         if (!json.ok) throw new Error("Action failed");
         // Optimistic refresh
         await fetchNotifications();
-      } catch (e) {
+      } catch {
         toast.error(isAr ? "تعذّر تنفيذ الإجراء" : "Couldn't apply that action");
       } finally {
         setPendingAction(null);

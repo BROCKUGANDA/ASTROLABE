@@ -148,6 +148,9 @@ run_container() {
     --volume "$DATA_DIR/db:/app/db" \
     --cap-drop ALL \
     --security-opt no-new-privileges \
+    --read-only \
+    --tmpfs /tmp \
+    --tmpfs /app/.next/cache \
     "$image" >/dev/null
 }
 

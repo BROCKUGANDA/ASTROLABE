@@ -264,7 +264,7 @@ export function ServiceDirectoryPanel() {
     void load();
   }, [load]);
 
-  const people = payload?.people ?? [];
+  const people = useMemo(() => payload?.people ?? [], [payload]);
   const editing = draft !== null;
   const problems = useMemo(() => (draft ? localProblems(draft) : []), [draft]);
 

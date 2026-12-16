@@ -6,7 +6,7 @@
 import { NextRequest } from "next/server";
 import { createHash } from "node:crypto";
 import { success, error } from "@/lib/api/envelope";
-import { consentRecords, employees, pulseResponses, type ConsentRecord } from "@/lib/data/pack";
+import { employees, pulseResponses, type ConsentRecord } from "@/lib/data/pack";
 import { assess, engineNow, resolveAsOf } from "@/lib/engine/engine";
 import { guard } from "@/lib/privacy/guard";
 import { appendAudit } from "@/lib/privacy/audit";

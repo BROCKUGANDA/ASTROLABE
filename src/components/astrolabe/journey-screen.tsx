@@ -22,7 +22,6 @@ import {
   Ban,
   AlertTriangle,
   RotateCcw,
-  ArrowRight,
   Hourglass,
   ListTree,
   History,
@@ -45,8 +44,6 @@ import {
   steps as ALL_STEPS,
   NOW as PACK_NOW,
 } from "@/lib/data/pack";
-import { cn } from "@/lib/utils";
-import { toast } from "sonner";
 
 /* ---------- Types (mirror API) ---------- */
 
@@ -151,12 +148,6 @@ function namedOwnerForGroup(group: string): { name: string; nameAr?: string; rol
   const o = ALL_OWNERS.find((x) => x.group === group);
   if (!o) return null;
   return { name: o.name, nameAr: o.nameAr, role: o.role };
-}
-
-function stageLabel(stageKey: string, journeyType: string, locale: "en" | "ar"): string {
-  const st = ALL_STAGES.find((s) => s.key === stageKey && s.journeyType === journeyType);
-  if (!st) return stageKey;
-  return locale === "ar" ? st.labelAr : st.label;
 }
 
 function stepLabelByKey(stepKey: string, locale: "en" | "ar"): string {

@@ -18,7 +18,6 @@ import {
   Microscope,
   Activity,
   Layers,
-  ChevronRight,
   ChevronLeft,
   AlertTriangle,
   RotateCcw,
@@ -37,7 +36,6 @@ import {
   FlaskConical,
   Play,
   Loader2,
-  ShieldCheck,
   Bug,
   Zap,
   ShieldAlert,
@@ -393,7 +391,6 @@ function AsOfClock() {
 function ScenariosView({ onLoad }: { onLoad: (employeeId: string) => void }) {
   const locale = useAppStore((s) => s.locale);
   const setEmployee = useAppStore((s) => s.setEmployee);
-  const setOffset = useAppStore((s) => s.setAsOfOffset);
   const [scenarios, setScenarios] = useState<Scenario[] | null>(null);
   const [employees, setEmployees] = useState<Record<string, EmployeeLite> | null>(null);
   const [previewAssess, setPreviewAssess] = useState<Record<string, Assessment | null>>({});

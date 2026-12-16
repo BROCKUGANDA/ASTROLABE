@@ -9,15 +9,18 @@ const __dirname = dirname(__filename);
 const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
   rules: {
     // TypeScript rules
-    "@typescript-eslint/no-explicit-any": "off",
-    "@typescript-eslint/no-unused-vars": "off",
+    "@typescript-eslint/no-explicit-any": "warn",
+    // Lint passing must mean something: an unused binding is dead weight and
+    // a stale effect dependency is a real bug source. Any stays a warning
+    // only: the repo-wide `any` purge is its own programme.
+    "@typescript-eslint/no-unused-vars": "error",
     "@typescript-eslint/no-non-null-assertion": "off",
     "@typescript-eslint/ban-ts-comment": "off",
     "@typescript-eslint/prefer-as-const": "off",
     "@typescript-eslint/no-unused-disable-directive": "off",
     
     // React rules
-    "react-hooks/exhaustive-deps": "off",
+    "react-hooks/exhaustive-deps": "error",
     "react-hooks/purity": "off",
     // The app loads its data in the browser: each panel fetches on mount and
     // sets loading/data state in the effect that owns the fetch. That is the

@@ -1,13 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
-  connectorById,
   listConnectors,
   resetConnectorHealth,
   runConnectorSync,
   verifyWebhookSignature,
   webhookEventId,
 } from "../../src/lib/connectors/framework";
-import { admittedEvents, clearEventStore, deadLetterEvents } from "../../src/lib/events/store";
+import { admittedEvents, clearEventStore } from "../../src/lib/events/store";
 import { createHmac } from "node:crypto";
 
 beforeEach(() => {

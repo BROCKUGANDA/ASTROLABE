@@ -48,6 +48,8 @@ export interface Subscription {
   eventTypes: string[];
   /** The NAME of the secret used to sign deliveries, never its value. */
   secretRef: string | null;
+  /** The tenant this endpoint belongs to. One tenant today ("default"). */
+  tenantId: string;
   state: SubscriptionState;
   createdAt: string;
   updatedAt: string;
@@ -84,6 +86,7 @@ export interface RegisterInput {
   secretRef?: string | null;
   actor: string;
   now?: Date;
+  tenantId?: string;
 }
 
 function validateUrl(url: string): void {
@@ -113,6 +116,7 @@ export function registerSubscription(input: RegisterInput): Subscription {
     targetUrl: input.targetUrl,
     eventTypes: [...new Set(types)],
     secretRef: input.secretRef ?? null,
+    tenantId: input.tenantId ?? "default",
     state: "active",
     createdAt: at,
     updatedAt: at,
@@ -148,16 +152,20 @@ export function revokeSubscription(id: string, now?: Date): Subscription {
   return transition(id, "revoked", now);
 }
 
-export function matchingSubscriptions(eventType: string): Subscription[] {
-  return [...subscriptions.values()]
-    .filter((s) => s.state === "active")
-    .filter((s) => s.eventTypes.length === 0 || s.eventTypes.includes(eventType))
-    .map(copy);
+export function matchingSubscriptions(eventType: string, tenantId = "default"): Subscription[] {
+  return (
+    [...subscriptions.values()]
+      .filter((s) => s.state === "active")
+      // An event only ever fans out inside its own tenant.
+      .filter((s) => s.tenantId === tenantId)
+      .filter((s) => s.eventTypes.length === 0 || s.eventTypes.includes(eventType))
+      .map(copy)
+  );
 }
 
-/** The event id an outbound delivery uses: one per (subscription, event). */
+/** The event id an outbound delivery uses: one per (tenant, subscription, event). */
 export function deliveryEventId(subscriptionId: string, envelope: EventEnvelope): string {
-  return `wh-${subscriptionId}-${envelope.eventId}`;
+  return `${envelope.tenantId}:wh-${subscriptionId}-${envelope.eventId}`;
 }
 
 /**
@@ -169,7 +177,7 @@ export function deliverEnvelope(envelope: EventEnvelope): {
   duplicates: number;
   targets: string[];
 } {
-  const matches = matchingSubscriptions(envelope.eventType);
+  const matches = matchingSubscriptions(envelope.eventType, envelope.tenantId);
   let queued = 0;
   let duplicates = 0;
   const targets: string[] = [];
@@ -204,6 +212,12 @@ export function signDelivery(
   return `sha256=${createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex")}`;
 }
 
+// Per-target circuit breaker. Same numbers as the execution queue's breaker
+// (copied, not shared: the queue is not imported into the integration path).
+const BREAKER_FAILURE_THRESHOLD = 3;
+const BREAKER_COOLDOWN_MS = 60_000;
+const breaker = new Map<string, { failures: number; openUntil: number }>();
+
 /**
  * Publish queued deliveries. Each entry names its subscription in the payload;
  * a subscription with no resolvable signing secret is not sent unsigned.
@@ -212,26 +226,50 @@ export async function publishSubscriptions(
   options: { now?: Date; maxAttempts?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<PublishReport> {
   const doFetch = options.fetchImpl ?? fetch;
+  const nowMs = (options.now ?? new Date()).getTime();
   return publishOutbox(
     async (envelope) => {
       const payload = envelope.payload as { subscriptionId?: string; event?: EventEnvelope };
       const sub = payload.subscriptionId ? subscriptions.get(payload.subscriptionId) : null;
       if (!sub || sub.state !== "active") throw new Error("subscription is not active");
-      const timestamp = (options.now ?? new Date()).toISOString();
+
+      // A target that keeps failing is not hammered every tick: the circuit
+      // opens after the threshold and stays open for the cooldown.
+      const state = breaker.get(sub.targetUrl) ?? { failures: 0, openUntil: 0 };
+      if (state.openUntil > nowMs) {
+        throw new Error("circuit open: recent delivery failures to this target");
+      }
+
+      // Unix seconds, the format the inbound verifier expects: a receiver
+      // must be able to verify a delivery with the same code the platform
+      // uses to verify its own webhooks.
+      const timestamp = String(Math.floor(nowMs / 1000));
       const body = JSON.stringify(payload.event ?? envelope);
       const signature = signDelivery(body, timestamp, sub.secretRef);
       if (!signature) throw new Error("no signing secret is configured for this subscription");
-      const res = await doFetch(sub.targetUrl, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-astrolabe-timestamp": timestamp,
-          "x-astrolabe-signature": signature,
-        },
-        body,
-      });
-      if (!res.ok) throw new Error(`delivery failed: HTTP ${res.status}`);
-      sub.lastDeliveryAt = timestamp;
+      let res: Response;
+      try {
+        res = await doFetch(sub.targetUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-astrolabe-timestamp": timestamp,
+            "x-astrolabe-signature": signature,
+          },
+          body,
+        });
+        if (!res.ok) throw new Error(`delivery failed: HTTP ${res.status}`);
+      } catch (err) {
+        state.failures += 1;
+        if (state.failures >= BREAKER_FAILURE_THRESHOLD) {
+          state.openUntil = nowMs + BREAKER_COOLDOWN_MS;
+          state.failures = 0;
+        }
+        breaker.set(sub.targetUrl, state);
+        throw err;
+      }
+      breaker.set(sub.targetUrl, { failures: 0, openUntil: 0 });
+      sub.lastDeliveryAt = new Date(nowMs).toISOString();
       sub.deliveries += 1;
       persist(sub);
     },
@@ -258,6 +296,7 @@ export function restoreSubscriptions(rows: Subscription[]): SubscriptionRestoreR
 
 export function clearSubscriptionsForTesting(): void {
   subscriptions.clear();
+  breaker.clear();
   sequence = 0;
 }
 

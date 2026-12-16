@@ -26,6 +26,8 @@ import { success, error } from "@/lib/api/envelope";
 import { serviceRequests, type ServiceRequest, type ReturnQuestion } from "@/lib/data/pack";
 import { canTransition } from "@/lib/actions/actions";
 import { persistRecordsAtomic } from "@/lib/persistence/durable";
+import { createEnvelope } from "@/lib/integrations/events";
+import { deliverEnvelope } from "@/lib/integrations/subscriptions";
 import {
   appendRequestEvent,
   buildRequestEvent,
@@ -250,7 +252,30 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       retryable: true,
     });
   }
-  if (event) appendRequestEvent(event);
+  if (event) {
+    appendRequestEvent(event);
+    // The outbound seam: a completed transition is an integration event.
+    // Fanning it out only queues deliveries for matching subscriptions; the
+    // worker publishes them, so this request never waits on a subscriber.
+    deliverEnvelope(
+      createEnvelope({
+        eventType:
+          event.kind === "submitted" ? "service_request.created" : "service_request.status_changed",
+        source: "astrolabe.requests",
+        aggregateId: request.id,
+        actor: { kind: "human", id: auth.session.sub },
+        payload: {
+          requestId: request.id,
+          employeeId: request.employeeId,
+          status: request.status,
+          from,
+          to,
+          lifecycleEventId: event.id,
+        },
+        naturalKey: `${request.id}:${event.id}`,
+      }),
+    );
+  }
 
   appendAudit({
     actor: auth.session.sub,

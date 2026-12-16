@@ -39,8 +39,6 @@ import { rateLimit, getClientIp } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
-type ConsoleId = "admin" | "judge";
-
 export async function POST(req: NextRequest) {
   const started = Date.now();
   const ip = getClientIp(req);

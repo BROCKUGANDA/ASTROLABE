@@ -43,6 +43,10 @@ export function ProfileScreen() {
   const setView = useAppStore((s) => s.setView);
   const session = useAppStore((s) => s.session);
   const signOutAction = useAppStore((s) => s.signOut);
+  const theme = useAppStore((s) => s.theme);
+  const toggleTheme = useAppStore((s) => s.toggleTheme);
+  const reducedMotion = useAppStore((s) => s.reducedMotion);
+  const toggleReducedMotion = useAppStore((s) => s.toggleReducedMotion);
   const ar = locale === "ar";
   const [data, setData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -431,6 +435,45 @@ export function ProfileScreen() {
               {data.dayInStage}
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Preferences: both toggles reach real behaviour (the theme swaps the
+          token set, reduced motion gates every animated surface). */}
+      <div className="ast-card p-5" dir={ar ? "rtl" : "ltr"}>
+        <p
+          className="text-[10px] uppercase tracking-[0.14em] mb-3"
+          style={{ color: "var(--text-lo)" }}
+        >
+          {ar ? "التفضيلات" : "Preferences"}
+        </p>
+        <div className="flex flex-col gap-3">
+          <label className="flex items-center justify-between gap-4 cursor-pointer">
+            <span className="text-[13px]" style={{ color: "var(--text-hi)" }}>
+              {ar ? "المظهر الداكن" : "Dark theme"}
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={theme === "dark"}
+              onChange={toggleTheme}
+              aria-label={ar ? "المظهر الداكن" : "Dark theme"}
+              className="h-5 w-9 accent-[var(--brand-500)]"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-4 cursor-pointer">
+            <span className="text-[13px]" style={{ color: "var(--text-hi)" }}>
+              {ar ? "تقليل الحركة" : "Reduce motion"}
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={reducedMotion}
+              onChange={toggleReducedMotion}
+              aria-label={ar ? "تقليل الحركة" : "Reduce motion"}
+              className="h-5 w-9 accent-[var(--brand-500)]"
+            />
+          </label>
         </div>
       </div>
 

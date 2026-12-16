@@ -37,7 +37,6 @@ import {
   clearEscalations,
   recordEscalation,
   escalationById,
-  type StoredEscalation,
 } from "../../src/lib/escalations/store";
 import { persistRequest } from "../../src/lib/requests/ledger";
 import { clearExecutionForTesting, enqueueJob, jobById } from "../../src/lib/execution/queue";

@@ -408,9 +408,11 @@ function GlobalSearchBody({
   }, []);
 
   const hasQuery = query.trim().length >= 2;
-  const policies = data?.policies ?? [];
-  const steps = data?.steps ?? [];
-  const requests = data?.requests ?? [];
+  // Memoised so the sections memo below has stable dependencies: a fresh
+  // [] on every render would rebuild it every time.
+  const policies = useMemo(() => data?.policies ?? [], [data]);
+  const steps = useMemo(() => data?.steps ?? [], [data]);
+  const requests = useMemo(() => data?.requests ?? [], [data]);
 
   // Apply the active type filter to the visible sections.
   const showPolicies = filter === "all" || filter === "policies";

@@ -92,6 +92,14 @@ echo "$PAGE" | grep -q 'Loading your journey' && fail "server rendered the loadi
 echo "$PAGE" | grep -q 'id="S:0"' && fail "server emitted an unresolved streaming boundary"
 echo "server render: shell present, no stranded boundary."
 
+# 3b. Security headers are part of the artefact, not the config file: assert
+#     them on the response the container actually sends.
+HEADERS=$(curl -sI "$BASE/")
+for h in content-security-policy x-content-type-options referrer-policy permissions-policy strict-transport-security; do
+  echo "$HEADERS" | grep -qi "^$h:" || fail "missing security header: $h"
+done
+echo "headers: CSP, nosniff, referrer, permissions and HSTS present."
+
 # 4. Authorization is enforced on the artifact.
 ANON=$(curl -s -o "$WORK/null-body" -w '%{http_code}' "$BASE/api/v1/journey/me")
 [ "$ANON" = "401" ] || fail "expected 401 without a session, got $ANON"
@@ -156,6 +164,24 @@ echo "$ME" | grep -q '"ok":true' || fail "journey/me rejected a valid session"
 echo "$ME" | grep -qE '"band":"(steady|watch|friction|blocked)"' || fail "no band in the journey payload"
 echo "session: journey/me served a band for E-1042."
 
+# 6b. A second person signs in to their own session. The in-flight dedupe used
+#     to be one shared promise, so a concurrent sign-in could resolve as the
+#     wrong employee; this asserts the identity the server reports is the one
+#     that was asked for.
+CJ2="$WORK/cookies2.txt"
+SIGNIN2=$(curl -s -A "$BROWSER_UA" -c "$CJ2" -o "$WORK/signin2.json" -w '%{http_code}' \
+  -X POST -H 'content-type: application/json' \
+  -d '{"employeeId":"E-1043"}' "$BASE/api/v1/auth/sign-in")
+[ "$SIGNIN2" = "200" ] || fail "second employee sign-in returned $SIGNIN2"
+AUTH2=(-b "$CJ2")
+if [ "${SMOKE_INSECURE_HTTP:-0}" = "1" ]; then
+  TOKEN2=$(awk '$6 == "astrolabe_session" { print $7 }' "$CJ2")
+  AUTH2=(-H "Cookie: astrolabe_session=$TOKEN2")
+fi
+ME2=$(curl -s "${AUTH2[@]}" "$BASE/api/v1/journey/me?employeeId=E-1043")
+echo "$ME2" | grep -q '"id":"E-1043"' || fail "the second employee got a journey that is not theirs"
+echo "session: the second employee got their own journey."
+
 # 7. Privacy boundaries hold in the built server, not just in tests.
 FORBID=$(curl -s -o "$WORK/null-body" -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/manager/cohort")
 [ "$FORBID" = "403" ] || fail "employee read the manager cohort (got $FORBID, wanted 403)"
@@ -164,6 +190,31 @@ SNOOP=$(curl -s -o "$WORK/null-body" -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/
 QUEUE=$(curl -s -o "$WORK/null-body" -w '%{http_code}' "${AUTH_ARGS[@]}" "$BASE/api/v1/hrbp/queue")
 [ "$QUEUE" = "403" ] || fail "employee read the HRBP queue (got $QUEUE)"
 echo "authority: manager cohort, cross-employee SAR and HRBP queue all refused."
+
+# 8. A real process restart with the durable backend. Only runs when the suite
+#    started the server itself and persistence is configured: with the
+#    in-memory default a restart is *supposed* to forget, so asserting either
+#    way there would be a lie.
+if [ "$STARTED" -eq 1 ] && [ "${ASTROLABE_PERSISTENCE:-memory}" = "prisma" ]; then
+  CONSENT=$(curl -s "${AUTH_ARGS[@]}" -X POST -H 'content-type: application/json' \
+    -d '{"employeeId":"E-1042","purpose":"aggregate_analytics","granted":true,"version":"v1"}' \
+    "$BASE/api/v1/consent")
+  echo "$CONSENT" | grep -q '"ok":true' || fail "consent write for the restart check failed"
+  kill "$START_PID" 2>/dev/null || true
+  for _ in $(seq 1 30); do
+    (exec 3<>/dev/tcp/127.0.0.1/"$SMOKE_PORT") 2>/dev/null || break
+    sleep 1
+  done
+  HOSTNAME=127.0.0.1 PORT="$SMOKE_PORT" NODE_ENV=production ASTROLABE_DEMO_MODE=on \
+    bun .next/standalone/server.js > "$LOG" 2>&1 &
+  START_PID=$!
+  curl -fsS --retry 40 --retry-delay 2 --retry-connrefused -o "$WORK/null-body" \
+    "$BASE/api/healthz" || fail "server did not come back after the restart"
+  DATA=$(curl -s "${AUTH_ARGS[@]}" "$BASE/api/v1/me/data")
+  echo "$DATA" | grep -q 'aggregate_analytics' \
+    || fail "a consent granted before the restart is gone after it (durable restore failed)"
+  echo "restart: the consent ledger survived a real process restart."
+fi
 
 rm -f "$CJ"
 echo "SMOKE PASS on $BASE"

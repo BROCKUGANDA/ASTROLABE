@@ -24,7 +24,12 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const sso = ssoConfig();
-  const startUrl = process.env.ASTROLABE_SSO_START_URL ?? null;
+  // In-app OIDC dance wins when it is configured (it sets the transaction
+  // cookie this origin owns); otherwise the deployment's own start URL.
+  const { oidcConfig } = await import("@/lib/auth/oidc");
+  const startUrl = oidcConfig()
+    ? "/api/v1/auth/sso/start"
+    : (process.env.ASTROLABE_SSO_START_URL ?? null);
 
   // The probe answers "is this browser already signed in?" in the same call.
   // Asking a second endpoint would have meant a 401 in the browser console on

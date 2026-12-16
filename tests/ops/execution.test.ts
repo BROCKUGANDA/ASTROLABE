@@ -6,7 +6,6 @@ import {
   clearExecutionForTesting,
   discardDeadLetterJob,
   enqueueJob,
-  executionSnapshot,
   jobById,
   listJobs,
   processDueJobs,

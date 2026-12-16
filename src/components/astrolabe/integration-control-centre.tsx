@@ -196,7 +196,10 @@ export function IntegrationControlCentre() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-[1320px] px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
+    <div
+      className="mx-auto w-full max-w-[1320px] px-4 py-6 sm:px-6 lg:px-8 lg:py-10"
+      dir={ar ? "rtl" : "ltr"}
+    >
       <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
           <div

@@ -12,6 +12,7 @@ import { success, error } from "@/lib/api/envelope";
 import { guard } from "@/lib/privacy/guard";
 import { appendAudit } from "@/lib/privacy/audit";
 import { enqueueConnectorSync } from "@/lib/connectors/framework";
+import { publishSubscriptions } from "@/lib/integrations/subscriptions";
 import {
   discardDeadLetterJob,
   executionSnapshot,
@@ -92,8 +93,15 @@ export async function POST(req: NextRequest) {
 
     case "run_due": {
       const summary = await processDueJobs();
-      audit("admin.execution.run_due", "execution-queue", JSON.stringify(summary));
-      return success(summary);
+      // The worker's tick does both halves; an operator-triggered tick must
+      // not leave queued webhook deliveries behind.
+      const published = await publishSubscriptions();
+      audit(
+        "admin.execution.run_due",
+        "execution-queue",
+        JSON.stringify({ ...summary, published }),
+      );
+      return success({ ...summary, published });
     }
 
     case "retry": {

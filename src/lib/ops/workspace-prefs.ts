@@ -156,7 +156,8 @@ export function setServicePrefs(
       patch.leaveByDay !== undefined
         ? validateLeave(patch.leaveByDay)
         : (prev?.leaveByDay ?? [false, false, false, false, false, false, false]),
-    notifications: patch.notifications !== undefined ? patch.notifications : (prev?.notifications ?? null),
+    notifications:
+      patch.notifications !== undefined ? patch.notifications : (prev?.notifications ?? null),
     updatedAt: new Date().toISOString(),
     updatedBy: actor,
   };

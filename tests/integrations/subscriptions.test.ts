@@ -18,6 +18,7 @@ import {
   type EventEnvelope,
 } from "../../src/lib/integrations/events";
 import { setSecretProvider } from "../../src/lib/integrations/secrets";
+import { verifyWebhookSignature } from "../../src/lib/connectors/framework";
 
 const SECRET = "wh-test-secret-value";
 
@@ -142,9 +143,65 @@ describe("webhook subscriptions", () => {
     expect(report.published).toBe(1);
     expect(sent).toHaveLength(1);
     expect(sent[0].headers["x-astrolabe-signature"]).toMatch(/^sha256=[0-9a-f]{64}$/);
-    expect(sent[0].headers["x-astrolabe-timestamp"]).toBe("2026-01-05T09:00:00.000Z");
+    // Unix seconds: the inbound verifier's format, so a receiver can check
+    // a delivery with the same code the platform uses for its webhooks.
+    const ts = sent[0].headers["x-astrolabe-timestamp"];
+    expect(ts).toBe(String(Math.floor(new Date("2026-01-05T09:00:00Z").getTime() / 1000)));
     // The secret itself never appears in the outgoing request.
     expect(JSON.stringify(sent[0])).not.toContain(SECRET);
+
+    const roundTrip = verifyWebhookSignature({
+      rawBody: sent[0].body,
+      signatureHeader: sent[0].headers["x-astrolabe-signature"],
+      timestampHeader: ts,
+      secret: SECRET,
+      nowSeconds: Number(ts),
+    });
+    expect(roundTrip.ok).toBe(true);
+  });
+
+  test("fan-out never crosses tenants", () => {
+    registerSubscription({
+      connectorId: "itsm-primary",
+      targetUrl: "https://example.com/hook",
+      eventTypes: ["service_request.created"],
+      actor: "ADMIN-1",
+      tenantId: "other-tenant",
+    });
+    expect(matchingSubscriptions("service_request.created", "default")).toHaveLength(0);
+    expect(matchingSubscriptions("service_request.created", "other-tenant")).toHaveLength(1);
+    // The default-tenant envelope queues nothing for the other tenant's hook.
+    expect(deliverEnvelope(outboundEvent("tenant-1")).queued).toBe(0);
+  });
+
+  test("a target that keeps failing is circuit-broken", async () => {
+    registerSubscription({
+      connectorId: "itsm-primary",
+      targetUrl: "https://example.com/hook",
+      eventTypes: ["service_request.created"],
+      secretRef: "ASTROLABE_TEST_WEBHOOK_SECRET",
+      actor: "ADMIN-1",
+    });
+    const at = new Date("2026-01-05T09:00:00Z");
+    for (const k of ["bk-1", "bk-2", "bk-3"]) deliverEnvelope(outboundEvent(k));
+    const failing = (async () => new Response("down", { status: 503 })) as unknown as typeof fetch;
+    const first = await publishSubscriptions({ now: at, fetchImpl: failing });
+    expect(first.failed).toBe(3);
+
+    let calls = 0;
+    const counting = (async () => {
+      calls += 1;
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+    deliverEnvelope(outboundEvent("bk-4"));
+    const second = await publishSubscriptions({
+      now: new Date(at.getTime() + 10_000),
+      fetchImpl: counting,
+    });
+    // The breaker is open: the three retries and the fourth delivery are all
+    // refused without a single request leaving the process.
+    expect(second.failed).toBe(4);
+    expect(calls).toBe(0);
   });
 
   test("a failing endpoint is retried, not counted as delivered", async () => {

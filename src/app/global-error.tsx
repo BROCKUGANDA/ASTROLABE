@@ -52,6 +52,7 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
   const reduceMotion = useReducedMotion();
   // Regenerate the request id when a new error object arrives (keyed on
   // the error reference, which React updates on each new throw).
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the error reference is the trigger; makeRequestId is intentionally random per incident.
   const requestId = useMemo(() => makeRequestId(), [error]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copied = copiedId === requestId;

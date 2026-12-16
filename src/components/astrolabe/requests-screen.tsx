@@ -7,12 +7,11 @@
    inline validation, preview-and-submit, duplicate handling.
    ============================================================ */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { format, formatDistance, addDays } from "date-fns";
 import {
   Plus,
-  ChevronRight,
   ChevronDown,
   Copy,
   Check,
@@ -22,9 +21,6 @@ import {
   ArrowRight,
   ArrowLeft,
   User,
-  Mail,
-  ShieldCheck,
-  FileText,
   Inbox,
   Sparkles,
   Send,
@@ -439,7 +435,10 @@ export function RequestsScreen() {
   );
 
   return (
-    <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <div
+      className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6"
+      dir={locale === "ar" ? "rtl" : "ltr"}
+    >
       {/* Header */}
       <div className="mb-5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -2214,10 +2213,13 @@ function Step3Preview({
       <h2 className="text-[15px] font-semibold mb-1" style={{ color: "var(--text-hi)" }}>
         {locale === "ar" ? "معاينة الإرسال" : "Preview before sending"}
       </h2>
-      <p className="text-[12px] mb-4" style={{ color: "var(--text-mid)" }}>
+      <p className="text-[12px] mb-2" style={{ color: "var(--text-mid)" }}>
         {locale === "ar"
           ? "تأكّد قبل الإرسال — لا يمكنك التراجع بعد الإنشاء."
           : "Review before sending — you can't undo once created."}
+      </p>
+      <p className="text-[11px] mb-4 tabular" style={{ color: "var(--text-lo)" }}>
+        {locale === "ar" ? `مقدّم الطلب: ${employeeId}` : `Requester: ${employeeId}`}
       </p>
 
       {/* Recipient */}

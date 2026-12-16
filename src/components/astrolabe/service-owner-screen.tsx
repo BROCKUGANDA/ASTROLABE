@@ -39,7 +39,6 @@ import {
   BarChart3,
   MapPin,
   TrendingUp,
-  TrendingDown,
   Save,
   Calendar,
   BellOff,
@@ -53,14 +52,9 @@ import {
 import { useAppStore } from "@/lib/store/app-store";
 import { simulatedNote } from "@/lib/ui/simulated";
 import { StatusChip, SlaChip, CitationChip } from "@/components/astrolabe/widgets";
-import { INTAKE_SCHEMAS, type IntakeSchema, type IntakeField } from "@/lib/actions/actions";
+import { INTAKE_SCHEMAS } from "@/lib/actions/actions";
 import type { RequestType, Employee } from "@/lib/data/pack";
-import {
-  employees as ALL_EMPLOYEES,
-  serviceRequests as SEED_REQUESTS,
-  owners as ALL_OWNERS,
-  NOW as PACK_NOW,
-} from "@/lib/data/pack";
+import { employees as ALL_EMPLOYEES, owners as ALL_OWNERS, NOW as PACK_NOW } from "@/lib/data/pack";
 import {
   Select,
   SelectContent,
@@ -81,15 +75,6 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
-} from "@/components/ui/table";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
 import {
   JourneyMapFixModal,
   type MapFixProposal,
@@ -264,7 +249,6 @@ function parsePolicyRef(ref: string): {
     effectiveDate: "2024-01-01",
   };
 }
-
 
 /* ---------- Skeleton ---------- */
 
@@ -1311,14 +1295,9 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
     };
   }, []);
 
-  const totalCapacity = capacityByDay.reduce(
-    (sum, c, i) => sum + (leaveByDay[i] ? 0 : c),
-    0,
-  );
+  const totalCapacity = capacityByDay.reduce((sum, c, i) => sum + (leaveByDay[i] ? 0 : c), 0);
   const totalCommitted = openItems.length;
   const totalAvailable = Math.max(0, totalCapacity - totalCommitted);
-  const currentUtilization =
-    totalCapacity > 0 ? Math.round((totalCommitted / totalCapacity) * 100) : 0;
 
   const handleCapacityChange = (i: number, value: number) => {
     setCapacityByDay((prev) => {
@@ -1367,7 +1346,6 @@ function CapacityDeclaration({ items, locale }: { items: ServiceRequest[]; local
       : totalAvailable >= 1
         ? "var(--status-watch)"
         : "var(--status-friction)";
-
 
   return (
     <div className="ast-card-2 p-4">
@@ -2070,12 +2048,15 @@ function NotificationPreferencesPanel({ locale }: { locale: "en" | "ar" }) {
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
-      toast.success(locale === "ar" ? "حُفظت تفضيلات الإشعارات" : "Notification preferences saved", {
-        description:
-          locale === "ar"
-            ? "سنحترم تفضيلاتك — فقط عند الحاجة إليك."
-            : "We'll respect your channels — only when something needs you.",
-      });
+      toast.success(
+        locale === "ar" ? "حُفظت تفضيلات الإشعارات" : "Notification preferences saved",
+        {
+          description:
+            locale === "ar"
+              ? "سنحترم تفضيلاتك — فقط عند الحاجة إليك."
+              : "We'll respect your channels — only when something needs you.",
+        },
+      );
     } catch (e) {
       toast.error(locale === "ar" ? "تعذّر الحفظ" : "Couldn't save", {
         description: e instanceof Error ? e.message : undefined,

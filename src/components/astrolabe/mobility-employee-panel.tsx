@@ -133,8 +133,8 @@ export function MobilityEmployeePanel({
     void load();
   }, [load]);
 
-  const cases = payload?.cases ?? [];
-  const people = payload?.people ?? {};
+  const cases = useMemo(() => payload?.cases ?? [], [payload]);
+  const people = useMemo(() => payload?.people ?? {}, [payload]);
   const asOf = payload?.asOf ?? new Date().toISOString();
   const selected = useMemo(
     () => cases.find((c) => c.id === selectedId) ?? cases[0] ?? null,

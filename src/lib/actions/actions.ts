@@ -13,7 +13,7 @@ import {
   events as ALL_EVENTS,
   serviceRequests as ALL_REQUESTS,
 } from "../data/pack";
-import { Assessment, FrictionSignal } from "../engine/engine";
+import { Assessment } from "../engine/engine";
 
 export interface IntakeSchema {
   type: RequestType;

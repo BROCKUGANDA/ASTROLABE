@@ -66,6 +66,7 @@ export default function ErrorBoundary({ error, reset }: AstrolabeErrorProps) {
   // Stamp a fresh request id whenever a *new* error object arrives, so
   // retry-after-reset doesn't reuse the previous incident's id. `useMemo`
   // keys on the error reference, which React updates on each new throw.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the error reference is the trigger; makeRequestId is intentionally random per incident.
   const requestId = useMemo(() => makeRequestId(), [error]);
   // Track which id was just copied so the "Copied" badge automatically
   // clears when a new incident arrives.

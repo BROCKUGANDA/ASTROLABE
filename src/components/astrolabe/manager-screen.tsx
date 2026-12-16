@@ -28,7 +28,6 @@ import {
   CheckCircle2,
   Clock,
   Hourglass,
-  ChevronRight,
   ChevronDown,
   ChevronUp,
   Inbox,
@@ -43,11 +42,9 @@ import {
   X,
   Clock3,
   Mail,
-  Calendar,
 } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
 import { StatusChip } from "@/components/astrolabe/widgets";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import {
   DropdownMenu,
@@ -1686,12 +1683,7 @@ function CompareView({ items, locale }: { items: CohortItem[] | null; locale: "e
       <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0 pb-2">
         <div className="flex gap-3" style={{ minWidth: "min-content" }}>
           {sorted.map((it, i) => (
-            <CompareColumn
-              key={it.employeeId}
-              item={it}
-              locale={locale}
-              index={i}
-            />
+            <CompareColumn key={it.employeeId} item={it} locale={locale} index={i} />
           ))}
         </div>
       </div>

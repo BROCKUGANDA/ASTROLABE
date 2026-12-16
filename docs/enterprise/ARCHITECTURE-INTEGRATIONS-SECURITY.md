@@ -84,10 +84,10 @@ A connector framework now exists (`src/lib/connectors/framework.ts`):
 | System | Contract seam | Behaviour today |
 |---|---|---|
 | HRIS (employee record) | `Employee` shape in `data/pack.ts` + `SyncConnector.fetchEvents()` | `hris-primary` reference adapter (synthetic pack); a real Workday/SuccessFactors client implements the same one-method contract |
-| Identity (SSO) | `privacy/access.ts` session + `auth/federation.ts` claim→role mapping | OIDC/SAML verification core implemented and unit-tested; HTTP dance is the deployment's proxy/ACS; endpoint `POST /api/v1/auth/sso`, closed (501) until configured — see §4 |
+| Identity (SSO) | `privacy/access.ts` session + `auth/federation.ts` claim→role mapping | Verification core implemented and unit-tested; in-app OIDC authorization-code dance with PKCE (`auth/oidc.ts`, `/api/v1/auth/sso/start` + `/callback`, 501 until configured); SAML ACS (`/api/v1/auth/sso/acs`) validates the transaction and delegates signature/claims to the hardened core — XMLDSig canonicalisation stays at the deployment proxy; `POST /api/v1/auth/sso` remains the core endpoint — see §4 |
 | Recruitment / onboarding source | `JourneyEvent` + idempotent ingestion | Reference adapters + webhook receiver live |
 | ITSM / service queues | `ServiceRequest` + owner directory | `itsm-primary` reference adapter; queue health surfaced in Operations Centre |
-| Learning / facilities | Steps with `ownerGroup` | Not adapted yet — same seam |
+| Learning / facilities | Steps with `ownerGroup` | Not adapted yet — same seam. No named-vendor client exists in this build; adapters stay generic and simulated until Emirates supplies systems and sandbox access |
 
 **What is deliberately not claimed:** live connectivity to Emirates
 systems, a distributed broker (the execution queue and its worker are

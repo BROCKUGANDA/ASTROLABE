@@ -318,7 +318,10 @@ export function AskScreen() {
   const starters = locale === "ar" ? STARTERS_AR : STARTERS_EN;
 
   return (
-    <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <div
+      className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6"
+      dir={locale === "ar" ? "rtl" : "ltr"}
+    >
       {/* Header */}
       <div className="mb-5 flex items-center gap-3">
         <div
@@ -534,7 +537,6 @@ function ThreeStageProgress({
         {labels.map((label, i) => {
           const isPast = i < activeStage;
           const isActive = i === activeStage;
-          const isPending = i > activeStage;
           return (
             <li key={label} className="flex items-center gap-2 flex-1 min-w-0">
               <span

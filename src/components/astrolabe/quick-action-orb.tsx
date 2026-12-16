@@ -1,10 +1,9 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageSquare, Inbox, Map, Sparkles, X } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
-import type { View, Role } from "@/lib/store/app-store";
 
 /* ============================================================
    Floating Quick-Action Orb
@@ -25,8 +24,8 @@ interface QuickAction {
 export function QuickActionOrb() {
   const [open, setOpen] = useState(false);
   const locale = useAppStore((s) => s.locale);
+  const reducedMotion = useAppStore((s) => s.reducedMotion);
   const setView = useAppStore((s) => s.setView);
-  const setRole = useAppStore((s) => s.setRole);
   const setActiveRequestType = useAppStore((s) => s.setActiveRequestType);
 
   const actions: QuickAction[] = [
@@ -85,7 +84,9 @@ export function QuickActionOrb() {
             initial={{ opacity: 0, scale: 0.8, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.8, y: 20 }}
-            transition={{ type: "spring", stiffness: 300, damping: 25 }}
+            transition={
+              reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 25 }
+            }
             className="absolute bottom-16 right-0 flex flex-col gap-2"
           >
             {actions.map((a, i) => {
@@ -97,7 +98,7 @@ export function QuickActionOrb() {
                   initial={{ opacity: 0, x: 20 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: 20 }}
-                  transition={{ delay: i * 0.05 }}
+                  transition={reducedMotion ? { duration: 0 } : { delay: i * 0.05 }}
                   onClick={a.action}
                   className="ast-focus inline-flex items-center gap-3 h-12 px-4 rounded-full text-[13px] font-medium whitespace-nowrap shadow-lg backdrop-blur-md"
                   style={{

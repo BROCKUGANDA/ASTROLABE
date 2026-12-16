@@ -11,7 +11,6 @@
  * the API refuses cross-origin writes.
  */
 
-import { NextResponse } from "next/server";
 import { success } from "@/lib/api/envelope";
 import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/site";
 

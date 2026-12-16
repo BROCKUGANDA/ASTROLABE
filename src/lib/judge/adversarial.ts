@@ -471,7 +471,6 @@ export async function runMissingConsentTest(employeeId = "E-1042"): Promise<Miss
       status: restored ? "pass" : "warn",
     });
 
-    const bandChanged = after.band !== bandBefore;
     const psSuppressed = after.suppressedFamilies.includes("PS");
     const pass = consentRevoked && psSuppressed && dq03Raised && restored;
 

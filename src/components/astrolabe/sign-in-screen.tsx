@@ -58,6 +58,7 @@ type Busy = null | "employee" | "sso" | "admin" | "judge";
 export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
   const locale = useAppStore((s) => s.locale);
   const setLocale = useAppStore((s) => s.setLocale);
+  const reducedMotion = useAppStore((s) => s.reducedMotion);
   const ar = locale === "ar";
   const dir = ar ? "rtl" : "ltr";
 
@@ -131,6 +132,8 @@ export function SignInScreen({ onSignedIn, config }: SignInScreenProps) {
   }, [busy, ar]);
 
   const onMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    // The instrument leans against the cursor; under reduced motion it holds still.
+    if (reducedMotion) return;
     const el = trackRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();

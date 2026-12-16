@@ -17,11 +17,14 @@
  *    cursors and watermarks), plus two reference connectors —
  *    `simulated-hris` and `simulated-itsm` — which run offline against the
  *    synthetic pack so the whole path is exercisable in CI and on stage.
- *  - NOT BUILT (and not claimed): live credentials, real API clients for
- *    any named vendor, scheduled sync workers, and a durable outbox. Those
- *    slot into `SyncConnector.fetchEvents` behind a network client; the
- *    ingestion path, dedupe, dead-lettering and replay already exist and are
- *    shared with the webhook path.
+ *  - ALSO IMPLEMENTED: scheduled sync (connectors/scheduler.ts), the durable
+ *    outbox and subscription publisher (integrations/events.ts,
+ *    integrations/subscriptions.ts), per-connector limit enforcement
+ *    (timeout, bounded retries, rate budget) and persisted manifests.
+ *  - NOT BUILT (and not claimed): live credentials or real API clients for
+ *    any named vendor. Those slot into `SyncConnector.fetchEvents` behind a
+ *    network client; the ingestion path, dedupe, dead-lettering and replay
+ *    already exist and are shared with the webhook path.
  *
  * Security posture:
  *  - Webhooks are verified with HMAC-SHA256 over the RAW request body using
@@ -45,6 +48,7 @@ import { FIELD_OWNERSHIP } from "@/lib/integrations/contracts";
 import { mapToCanonical, readPath, type ConnectorMapping } from "@/lib/integrations/mapping";
 import { hasSecret } from "@/lib/integrations/secrets";
 import { persistRecord } from "@/lib/persistence/durable";
+import { rateLimit } from "@/lib/rate-limit";
 
 export type ConnectorKind =
   | "hris"
@@ -199,8 +203,12 @@ export interface SyncConnector {
   readonly name: string;
   readonly mode: ConnectorMode;
   readonly secretEnv: string | null;
-  /** Pull new events from the source and return them in pack-event shape. */
-  fetchEvents(): Promise<JourneyEvent[]>;
+  /**
+   * Pull new events from the source and return them in pack-event shape.
+   * `signal` aborts the call at the connector's timeout; an adapter that does
+   * network I/O must pass it through, a simulated one may ignore it.
+   */
+  fetchEvents(options?: { signal?: AbortSignal }): Promise<JourneyEvent[]>;
 }
 
 /* ────────────────────────────────────────────
@@ -726,8 +734,66 @@ export async function runConnectorSync(
   }
   const h = healthOf(id);
   h.lastAttemptAt = new Date().toISOString();
+  const limits = manifest?.limits ?? DEFAULT_LIMITS;
+
+  // The per-connector rate budget is now enforced, not just declared: a
+  // connector cannot hammer its upstream past its own limit.
+  const bucket = rateLimit(`connector:${id}`, limits.rateLimitPerMinute, 60_000);
+  if (!bucket.success) {
+    h.lastErrorClass = "rate_limited";
+    h.failures += 1;
+    return {
+      connectorId: id,
+      dryRun: Boolean(opts.dryRun),
+      pulled: 0,
+      report: null,
+      skippedReason: `rate_limited: ${limits.rateLimitPerMinute}/min exhausted for ${id}`,
+      errorClass: "rate_limited",
+    };
+  }
+
+  // Bounded attempts with a timeout each. Only classes that can succeed
+  // later are retried; an auth or schema failure would fail identically.
+  let events: JourneyEvent[] | null = null;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= limits.maxRetries; attempt++) {
+    if (attempt > 0) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, limits.backoffBaseMs * 2 ** (attempt - 1));
+      await promise;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), limits.timeoutMs);
+    try {
+      events = await connector.fetchEvents({ signal: controller.signal });
+      lastError = null;
+      break;
+    } catch (err) {
+      lastError = err;
+      const cls = classifyError(err);
+      const retryable =
+        cls === "timeout" || cls === "rate_limited" || cls === "upstream_unavailable";
+      if (!retryable) break;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  if (events === null) {
+    const message = lastError instanceof Error ? lastError.message : String(lastError);
+    const errorClass = classifyError(lastError);
+    h.lastError = message;
+    h.lastErrorClass = errorClass;
+    h.failures += 1;
+    return {
+      connectorId: id,
+      dryRun: Boolean(opts.dryRun),
+      pulled: 0,
+      report: null,
+      skippedReason: `sync_failed: ${message}`,
+      errorClass,
+    };
+  }
   try {
-    const events = await connector.fetchEvents();
     if (opts.dryRun) {
       return { connectorId: id, dryRun: true, pulled: events.length, report: null };
     }
@@ -1037,8 +1103,12 @@ export function enqueueConnectorSync(
     kind: "connector_sync",
     target: connectorId,
     payload: { connectorId, dryRun: Boolean(opts.dryRun) },
+    // Tenant-qualified: this deployment is one tenant ("default"), but the
+    // key shape is what keeps two tenants' jobs from ever collapsing into
+    // one another's dedupe slot.
     idempotencyKey:
-      opts.idempotencyKey ?? `connector_sync:${connectorId}:${now.toISOString().slice(0, 16)}`,
+      opts.idempotencyKey ??
+      `default:connector_sync:${connectorId}:${now.toISOString().slice(0, 16)}`,
     now,
   });
 }

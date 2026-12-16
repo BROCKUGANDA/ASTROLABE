@@ -681,7 +681,6 @@ function PrivacyScoreCard({
 function AuditTimeline({
   entries,
   locale,
-  reducedMotion,
 }: {
   entries: AuditEntry[];
   locale: "en" | "ar";

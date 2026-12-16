@@ -14,7 +14,7 @@ import { NextRequest } from "next/server";
 import { success, error } from "@/lib/api/envelope";
 import { SESSION_COOKIE, newSession, signSession } from "@/lib/privacy/access";
 import { appendAudit } from "@/lib/privacy/audit";
-import { isRevoked, revokeSessionsFor } from "@/lib/privacy/session-store";
+import { revokeSessionsFor } from "@/lib/privacy/session-store";
 import { issueInstant } from "@/lib/privacy/access";
 import { readSession } from "@/lib/privacy/guard";
 

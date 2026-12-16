@@ -99,21 +99,6 @@ interface DraftForm {
   text: string;
 }
 
-const EMPTY_FORM: DraftForm = {
-  sourceId: null,
-  id: "",
-  docSlug: "",
-  title: "",
-  titleAr: "",
-  section: "",
-  lang: "en",
-  effectiveDate: "",
-  reviewDate: "",
-  pairId: "",
-  ownerId: "",
-  text: "",
-};
-
 export function PolicyAdministrationPanel() {
   const locale = useAppStore((s) => s.locale);
   const ar = locale === "ar";
@@ -250,7 +235,7 @@ export function PolicyAdministrationPanel() {
     }
   }, []);
 
-  const policies = data?.policies ?? [];
+  const policies = useMemo(() => data?.policies ?? [], [data]);
   const docs = useMemo(() => [...new Set(policies.map((p) => p.chunk.docSlug))].sort(), [policies]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();

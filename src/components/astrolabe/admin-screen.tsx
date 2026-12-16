@@ -46,6 +46,7 @@ import {
   Minus,
   Trash2,
   Plus,
+  ArrowRight,
   ArrowUpDown,
   RefreshCw,
   X,
@@ -70,10 +71,8 @@ import { AnalyticsPanel } from "@/components/astrolabe/analytics-panel";
 import { ServiceDirectoryPanel } from "@/components/astrolabe/service-directory";
 import { PolicyAdministrationPanel } from "@/components/astrolabe/policy-administration";
 import { WorkQueuesPanel } from "@/components/astrolabe/work-queues";
-import { IntegrationsPanel } from "@/components/astrolabe/integrations-panel";
 import { HandoverCentre } from "@/components/astrolabe/handover-centre";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
 import { NumberTicker, Tilt3D, RevealOnScroll } from "@/components/astrolabe/micro-interactions";
 import { ScanLineOverlay } from "@/components/astrolabe/instrument-dial";
 
@@ -480,10 +479,6 @@ function applyTamper(
 }
 
 /* ---------- Skeletons ---------- */
-
-function CardSkeleton() {
-  return <div className="ast-card p-6 h-40 ast-shimmer rounded-[14px]" aria-hidden="true" />;
-}
 
 function ErrorBanner({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
@@ -3028,6 +3023,7 @@ const GROUP_LABELS: Record<"operate" | "administer" | "assure", { en: string; ar
 
 export function AdminScreen() {
   const locale = useAppStore((s) => s.locale);
+  const setAdminView = useAppStore((s) => s.setAdminView);
   const dir = locale === "ar" ? "rtl" : "ltr";
   const ar = locale === "ar";
   const [pilotOpen, setPilotOpen] = useState(false);
@@ -3136,7 +3132,37 @@ export function AdminScreen() {
               <ProductionReadinessCard />
             </>
           )}
-          {section === "integrations" && <IntegrationsPanel />}
+          {/* One integration surface: the Integration Control Centre is the
+              admin console's own view (shell header switch), not a second
+              panel with a different idea of the same connectors. */}
+          {section === "integrations" && (
+            <div className="ast-card p-6" dir={dir}>
+              <div className="flex items-center gap-2">
+                <Plug
+                  className="w-4 h-4"
+                  strokeWidth={1.75}
+                  style={{ color: "var(--brand-400)" }}
+                />
+                <h2 className="text-[15px] font-semibold" style={{ color: "var(--text-hi)" }}>
+                  {ar ? "مركز التحكم في التكامل" : "Integration Control Centre"}
+                </h2>
+              </div>
+              <p className="mt-2 text-[13px] max-w-[560px]" style={{ color: "var(--text-mid)" }}>
+                {ar
+                  ? "الأنظمة المتصلة، الكتالوج، الإعدادات، خرائط الحقول، الأحداث والصحة والتدقيق كلها في مكان واحد."
+                  : "Connected systems, the connector catalogue, credentials, field mappings, events, health and audit all live in one place."}
+              </p>
+              <button
+                type="button"
+                onClick={() => setAdminView("integrations")}
+                className="ast-focus mt-4 inline-flex items-center gap-2 rounded-[10px] px-4 py-2 text-[13px] font-semibold"
+                style={{ background: "var(--brand-600)", color: "#fff" }}
+              >
+                {ar ? "افتح مركز التكامل" : "Open the Integration Control Centre"}
+                <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
+              </button>
+            </div>
+          )}
           {section === "platform" && (
             <>
               <IngestionReportCard />

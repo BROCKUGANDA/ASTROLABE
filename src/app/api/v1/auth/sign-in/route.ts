@@ -42,7 +42,7 @@ interface SignInBody {
   adminToken?: string;
 }
 
-function cookieOptions(token: string) {
+function cookieOptions() {
   return {
     httpOnly: true,
     sameSite: "lax" as const,
@@ -153,7 +153,7 @@ export async function POST(req: NextRequest) {
       },
       { latencyMs: Date.now() - started },
     );
-    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions(""));
+    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions());
     appendAudit({
       actor: session.sub,
       actorRole: "system",
@@ -188,7 +188,7 @@ export async function POST(req: NextRequest) {
       },
       { latencyMs: Date.now() - started },
     );
-    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions(""));
+    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions());
     appendAudit({
       actor: employee.id,
       actorRole: "system",
@@ -222,7 +222,7 @@ export async function POST(req: NextRequest) {
       },
       { latencyMs: Date.now() - started },
     );
-    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions(""));
+    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions());
     appendAudit({
       actor: manager.id,
       actorRole: "system",
@@ -251,7 +251,7 @@ export async function POST(req: NextRequest) {
       },
       { latencyMs: Date.now() - started },
     );
-    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions(""));
+    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions());
     appendAudit({
       actor: hrbp.id,
       actorRole: "system",
@@ -283,7 +283,7 @@ export async function POST(req: NextRequest) {
       },
       { latencyMs: Date.now() - started },
     );
-    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions(""));
+    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions());
     appendAudit({
       actor: owner.id,
       actorRole: "system",
@@ -334,7 +334,7 @@ export async function POST(req: NextRequest) {
       },
       { latencyMs: Date.now() - started },
     );
-    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions(""));
+    response.cookies.set(SESSION_COOKIE, await signSession(session), cookieOptions());
     appendAudit({
       actor: session.sub,
       actorRole: "system",

@@ -133,7 +133,12 @@ export const useAppStore = create<AppState>()(
       judgeView: "scenarios",
       adminView: "operations",
       projectorMode: false,
-      reducedMotion: false,
+      // Start from the operating system's own preference; a stored choice
+      // (persist) still wins, and the profile toggle can flip it either way.
+      reducedMotion:
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       theme: "dark",
       consentOverrides: {},
       degradedLevel: "L0",

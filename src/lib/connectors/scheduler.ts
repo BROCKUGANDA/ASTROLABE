@@ -43,7 +43,9 @@ export interface SchedulerTick {
 /** The interval window a run belongs to, so two ticks in one window collapse. */
 function windowKey(connectorId: string, intervalMinutes: number, now: Date): string {
   const bucket = Math.floor(now.getTime() / (intervalMinutes * 60_000));
-  return `connector_sync:${connectorId}:${intervalMinutes}:${bucket}`;
+  // Tenant-qualified for the same reason as the queue keys: one tenant today,
+  // a key shape that cannot collide if that ever changes.
+  return `default:connector_sync:${connectorId}:${intervalMinutes}:${bucket}`;
 }
 
 function nextDue(lastAttemptAt: string | null, intervalMinutes: number): string | null {

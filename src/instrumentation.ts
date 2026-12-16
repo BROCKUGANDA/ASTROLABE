@@ -67,6 +67,28 @@ export async function register(): Promise<void> {
     schedulerTimer.unref?.();
     logger.info("connector sync scheduler started", { phase: "instrumentation.register" });
 
+    // Outbound deliveries: the subscription fan-out queues webhook deliveries
+    // into the outbox; without a publisher they would sit there forever.
+    const { publishSubscriptions } = await import("./lib/integrations/subscriptions");
+    const publishTimer = setInterval(() => {
+      void publishSubscriptions()
+        .then((report) => {
+          if (report.published > 0 || report.deadLettered > 0) {
+            logger.info("subscription deliveries published", {
+              ...report,
+              phase: "subscription_publisher",
+            });
+          }
+        })
+        .catch((err: unknown) => {
+          logger.error("subscription publish tick failed", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+    }, 15_000);
+    publishTimer.unref?.();
+    logger.info("subscription publisher started", { phase: "instrumentation.register" });
+
     // Retention tick (PRD §15): delete what has outlived its published
     // window. Opt-in with the worker flag for the same reason as the rest:
     // tests and CI stay deterministic. Unref'd; each tick is logged when it

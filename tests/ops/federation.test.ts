@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { generateKeyPairSync, createSign, X509Certificate } from "node:crypto";
+import { generateKeyPairSync, createSign } from "node:crypto";
 import {
   resetReplayCache,
   sessionFromAssertion,

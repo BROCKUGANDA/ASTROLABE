@@ -63,6 +63,24 @@ describe("direction, motion and touch", () => {
     expect(css).toContain('[dir="rtl"]');
   });
 
+  test("the full-screen surfaces carry their own direction", () => {
+    // The shell is one page; a screen that renders outside its dir wrapper
+    // would lay out Arabic LTR. These are the roots that used to lack it.
+    for (const path of [
+      "src/components/astrolabe/ask-screen.tsx",
+      "src/components/astrolabe/requests-screen.tsx",
+      "src/components/astrolabe/integration-control-centre.tsx",
+    ]) {
+      expect(read(path), `${path} must set dir on its root`).toMatch(
+        /dir=\{(locale|ar)( === "ar")? \? "rtl" : "ltr"\}/,
+      );
+    }
+  });
+
+  test("the document language follows the locale", () => {
+    expect(page).toContain('document.documentElement.lang = locale === "ar" ? "ar-AE" : "en-AE"');
+  });
+
   test("reduced motion is honoured globally", () => {
     expect(css).toContain("prefers-reduced-motion: reduce");
   });

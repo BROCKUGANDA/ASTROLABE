@@ -10,7 +10,7 @@
     "test": "bun test tests/",
     "typecheck": "tsc --noEmit",
     "backtest": "bun run scripts/backtest.ts",
-    "verify": "bun run typecheck && bun run lint && bun test tests/ && bun run backtest && bun run build",
+    "verify": "bun run typecheck && bun run lint && bun run format:check && bun test tests/ && bun run backtest && bun run audit && bun run build && bash scripts/ci-bundle-scan.sh && bash scripts/ci-smoke.sh",
     "db:push": "prisma db push --accept-data-loss",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",

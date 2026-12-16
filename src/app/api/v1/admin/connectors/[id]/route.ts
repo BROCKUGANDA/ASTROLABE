@@ -17,7 +17,6 @@ import {
   connectorManifest,
   listConnectors,
   previewMapping,
-  resetConnectorHealth,
   resumeConnector,
   revokeConnector,
   runConnectorSync,

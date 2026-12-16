@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import {
   motion,
   AnimatePresence,
@@ -145,6 +152,9 @@ export default function Home() {
   const signOutAction = useAppStore((s) => s.signOut);
   const adminView = useAppStore((s) => s.adminView);
   const setAdminView = useAppStore((s) => s.setAdminView);
+  const setHrbpView = useAppStore((s) => s.setHrbpView);
+  const setManagerView = useAppStore((s) => s.setManagerView);
+  const setJudgeView = useAppStore((s) => s.setJudgeView);
 
   /** Sign out from anywhere in the shell — the sheet, the profile, the door. */
   const signOutNow = useCallback(async () => {
@@ -251,7 +261,10 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-    // Runs once: the gate opens or it does not.
+    // Runs once: the gate opens or it does not. Re-running on a role change
+    // would re-adopt the server identity mid-navigation, which is exactly
+    // what this effect must not do.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const handleSignedIn = useCallback(
     async (result: { role: string; employeeId?: string }) => {
@@ -332,6 +345,42 @@ export default function Home() {
 
   const showHero = role === "employee" && view === "today" && !scrolled;
 
+  // Deep links: ?view=&role=&locale= let the PWA shortcuts, bookmarks and
+  // support articles land on a screen instead of always on Today. Only
+  // known values are honoured; anything else is ignored, never guessed.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const v = params.get("view");
+    const r = params.get("role");
+    const l = params.get("locale");
+    if (
+      v &&
+      (["today", "journey", "ask", "requests", "me", "help", "profile"] as string[]).includes(v)
+    ) {
+      setView(v as View);
+    }
+    if (r && ROLES.some((x) => x.id === r)) setRole(r as Role);
+    if (l === "en" || l === "ar") setLocale(l);
+    // Runs once on mount: the URL is the starting position, not a binding.
+    // The setters are stable store actions, listed to keep the rule honest.
+  }, [setRole, setView, setLocale]);
+
+  // The document says which language it is in; screen readers and the
+  // browser's own translation prompts read this, not the visible copy.
+  useEffect(() => {
+    document.documentElement.lang = locale === "ar" ? "ar-AE" : "en-AE";
+  }, [locale]);
+
+  // Keep the address bar in step with the workspace, so a copied URL
+  // reopens what the sender was looking at.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("view", view);
+    params.set("role", role);
+    params.set("locale", locale);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+  }, [view, role, locale]);
+
   // ── before the door ──
   // The gate is checked once on load. Until the server has answered, the
   // page shows the instrument and nothing else — no console chrome that
@@ -399,8 +448,15 @@ export default function Home() {
           {/* Brand */}
           <button
             onClick={() => {
-              setRole("employee");
-              setView("today");
+              // Home means THIS workspace's home. It used to demote every
+              // console to the employee Today screen, which read as a silent
+              // role switch.
+              if (role === "employee") return setView("today");
+              if (role === "hrbp") return setHrbpView("queue");
+              if (role === "manager") return setManagerView("cohort");
+              if (role === "judge") return setJudgeView("scenarios");
+              if (role === "admin") return setAdminView("operations");
+              // service_owner lands on its queue by default.
             }}
             className="ast-focus flex items-center gap-2 sm:gap-3 group shrink-0"
             aria-label="ASTROLABE home"
@@ -469,8 +525,27 @@ export default function Home() {
               </kbd>
             </button>
 
-            {/* Notifications bell */}
-            <NotificationsBell />
+            {/* Notifications bell. The inbox is employee-scoped; under a
+                staff console it would show someone else's messages, so it is
+                only rendered for the employee workspace until a console has
+                its own scoped inbox. */}
+            {role === "employee" && <NotificationsBell />}
+
+            {/* Sign out is available from every workspace on desktop; the
+                phone sheet keeps its own copy below. */}
+            <button
+              onClick={() => void signOutNow()}
+              aria-label={locale === "ar" ? "تسجيل الخروج" : "Sign out"}
+              title={locale === "ar" ? "تسجيل الخروج" : "Sign out"}
+              className="ast-focus hidden md:inline-flex items-center justify-center w-9 h-9 rounded-full"
+              style={{
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                color: "var(--text-mid)",
+              }}
+            >
+              <LogOut className="w-4 h-4" strokeWidth={1.75} />
+            </button>
 
             {/* Admin workspace switch — the operations workspace and the
                 integration control centre are two views of the same console,
@@ -1512,6 +1587,7 @@ function CommandPalette({
   showScenarios: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
   const locale = useAppStore((s) => s.locale);
 
   const items = [
@@ -1638,19 +1714,37 @@ function CommandPalette({
   ];
 
   const filtered = items
+    .filter((g) =>
+      g.group === (locale === "ar" ? "السيناريو" : "Scenario") ? showScenarios : true,
+    )
     .map((g) => ({
       ...g,
-      actions: g.actions
-        .filter(
-          (a) =>
-            a.label.toLowerCase().includes(query.toLowerCase()) ||
-            a.hint.toLowerCase().includes(query.toLowerCase()),
-        )
-        .filter((a) =>
-          g.group === (locale === "ar" ? "السيناريو" : "Scenario") ? showScenarios : true,
-        ),
+      actions: g.actions.filter(
+        (a) =>
+          a.label.toLowerCase().includes(query.toLowerCase()) ||
+          a.hint.toLowerCase().includes(query.toLowerCase()),
+      ),
     }))
     .filter((g) => g.actions.length > 0);
+
+  // The footer promises ↑↓ + ↵, so the list has to honour it: one flat
+  // order over the grouped results, clamped, reset whenever the query changes.
+  const flat = filtered.flatMap((g) => g.actions);
+  const activeIndex = Math.min(active, Math.max(0, flat.length - 1));
+  const onInputKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive(Math.min(activeIndex + 1, flat.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive(Math.max(activeIndex - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      flat[activeIndex]?.run();
+    } else if (e.key === "Escape") {
+      onClose();
+    }
+  };
 
   return (
     <motion.div
@@ -1686,7 +1780,11 @@ function CommandPalette({
           <input
             autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActive(0);
+            }}
+            onKeyDown={onInputKey}
             placeholder={
               locale === "ar"
                 ? "ابحث عن إجراء، صفحة، سيناريو…"
@@ -1720,20 +1818,29 @@ function CommandPalette({
               >
                 {g.group}
               </div>
-              {g.actions.map((a) => (
-                <button
-                  key={a.id}
-                  onClick={a.run}
-                  className="ast-focus w-full flex items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-[var(--surface-2)]"
-                >
-                  <span className="text-[13px] font-medium" style={{ color: "var(--text-hi)" }}>
-                    {a.label}
-                  </span>
-                  <span className="text-[11px] ml-auto" style={{ color: "var(--text-lo)" }}>
-                    {a.hint}
-                  </span>
-                </button>
-              ))}
+              {g.actions.map((a) => {
+                const index = flat.findIndex((f) => f.id === a.id);
+                const isActive = index === activeIndex;
+                return (
+                  <button
+                    key={a.id}
+                    onClick={a.run}
+                    onMouseEnter={() => setActive(index)}
+                    ref={(el) => {
+                      if (el && isActive) el.scrollIntoView({ block: "nearest" });
+                    }}
+                    className="ast-focus w-full flex items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-[var(--surface-2)]"
+                    style={isActive ? { background: "var(--surface-2)" } : undefined}
+                  >
+                    <span className="text-[13px] font-medium" style={{ color: "var(--text-hi)" }}>
+                      {a.label}
+                    </span>
+                    <span className="text-[11px] ml-auto" style={{ color: "var(--text-lo)" }}>
+                      {a.hint}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           ))}
         </div>
